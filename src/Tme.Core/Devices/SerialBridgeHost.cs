@@ -49,6 +49,7 @@ public sealed class SerialBridgeHost
         try { ep = _open(port, cfg); }
         catch (Exception ex)
         {
+            SerialTrace.Current?.Error("host " + port, "port açma", ex);
             _active.TryRemove(port, out _);
             cts.Dispose();
             if (ex is DeviceException) throw;
@@ -61,8 +62,8 @@ public sealed class SerialBridgeHost
         ActiveChanged?.Invoke(port, true);
         _ = Task.Run(async () =>
         {
-            try { await SerialBridge.RunAsync(bridgeSide, ep, null, null, cts.Token).ConfigureAwait(false); }
-            catch { }
+            try { await SerialBridge.RunAsync(bridgeSide, ep, null, null, cts.Token, "host " + port).ConfigureAwait(false); }
+            catch (Exception ex) { SerialTrace.Current?.Error("host " + port, "köprü", ex); }
             finally
             {
                 try { await ep.DisposeAsync().ConfigureAwait(false); } catch { }

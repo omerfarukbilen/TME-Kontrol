@@ -114,17 +114,28 @@ public static class SerialBridge
     /// <param name="endpoint">Yerel uç.</param>
     /// <param name="initial">Bağlanırken karşıya gönderilecek ilk ayar (controller) — host için null.</param>
     /// <param name="onRemoteError">Karşıdan gelen Error çerçevesi.</param>
+    /// <param name="traceTag">İz kaydı etiketi (ör. "host COM5"); iz kapalıyken kullanılmaz.</param>
     public static async Task RunAsync(Stream link, ISerialEndpoint endpoint, SerialConfig? initial,
-        Action<string>? onRemoteError, CancellationToken ct)
+        Action<string>? onRemoteError, CancellationToken ct, string? traceTag = null)
     {
+        string tag = traceTag ?? "köprü";
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var outq = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(256) { SingleReader = true });
         void Enqueue(byte[] f) => _ = outq.Writer.WriteAsync(f, cts.Token).AsTask().ContinueWith(_ => { }, TaskScheduler.Default);
 
-        void OnConfig(SerialConfig c) => Enqueue(SerialFrame.EncodeConfig(c));
-        void OnLines(SerialLines l) => Enqueue(SerialFrame.EncodeLines(l));
+        void OnConfig(SerialConfig c)
+        {
+            SerialTrace.Current?.Event(tag, $"→ karşıya config {SystemSerialPortEndpoint.Describe(c)}");
+            Enqueue(SerialFrame.EncodeConfig(c));
+        }
+        void OnLines(SerialLines l)
+        {
+            SerialTrace.Current?.Event(tag, $"→ karşıya lines {l}");
+            Enqueue(SerialFrame.EncodeLines(l));
+        }
         endpoint.ConfigChanged += OnConfig;
         endpoint.LinesChanged += OnLines;
+        SerialTrace.Current?.Event(tag, "köprü başladı" + (initial is null ? "" : $", ilk config {SystemSerialPortEndpoint.Describe(initial)}"));
         if (initial is not null) await outq.Writer.WriteAsync(SerialFrame.EncodeConfig(initial), cts.Token).ConfigureAwait(false);
 
         async Task Sender()
@@ -154,25 +165,55 @@ public static class SerialBridge
                         await endpoint.WriteAsync(f.Payload, cts.Token).ConfigureAwait(false);
                         break;
                     case SerialFrame.Config:
-                        try { endpoint.ApplyConfig(SerialFrame.DecodeConfig(f.Payload)); }
-                        catch (Exception ex) { Enqueue(SerialFrame.EncodeError("Ayar uygulanamadı: " + ex.Message)); }
+                        SerialConfig? cfg = null;
+                        try
+                        {
+                            cfg = SerialFrame.DecodeConfig(f.Payload);
+                            endpoint.ApplyConfig(cfg);
+                            SerialTrace.Current?.Event(tag, $"← config {SystemSerialPortEndpoint.Describe(cfg)} uygulandı");
+                        }
+                        catch (Exception ex)
+                        {
+                            SerialTrace.Current?.Event(tag, $"← config {(cfg is null ? "?" : SystemSerialPortEndpoint.Describe(cfg))} UYGULANAMADI: {ex.Message}");
+                            Enqueue(SerialFrame.EncodeError("Ayar uygulanamadı: " + ex.Message));
+                        }
                         break;
                     case SerialFrame.Lines:
                         if (f.Payload.Length > 0)
                         {
-                            try { endpoint.ApplyLines((SerialLines)f.Payload[0]); }
-                            catch (Exception ex) { Enqueue(SerialFrame.EncodeError("Hat uygulanamadı: " + ex.Message)); }
+                            var lines = (SerialLines)f.Payload[0];
+                            try
+                            {
+                                endpoint.ApplyLines(lines);
+                                SerialTrace.Current?.Event(tag, $"← lines {lines} uygulandı");
+                            }
+                            catch (Exception ex)
+                            {
+                                SerialTrace.Current?.Event(tag, $"← lines {lines} UYGULANAMADI: {ex.Message}");
+                                Enqueue(SerialFrame.EncodeError("Hat uygulanamadı: " + ex.Message));
+                            }
                         }
                         break;
                     case SerialFrame.Error:
-                        onRemoteError?.Invoke(System.Text.Encoding.UTF8.GetString(f.Payload));
+                        var msg = System.Text.Encoding.UTF8.GetString(f.Payload);
+                        SerialTrace.Current?.Event(tag, "← karşıdan hata: " + msg);
+                        onRemoteError?.Invoke(msg);
                         break;
                 }
             }
         }
 
         var tasks = new[] { Sender(), Up(), Down() };
-        try { await Task.WhenAny(tasks).ConfigureAwait(false); }
+        try
+        {
+            var first = await Task.WhenAny(tasks).ConfigureAwait(false);
+            if (SerialTrace.Current is { } tr)
+            {
+                string which = first == tasks[0] ? "gönderici" : first == tasks[1] ? "uç→bağlantı" : "bağlantı→uç";
+                if (first.Exception?.GetBaseException() is { } ex) tr.Error(tag, "köprü bitti (" + which + ")", ex);
+                else tr.Event(tag, $"köprü bitti ({which}, {(first.IsCanceled ? "iptal" : "akış sonu")})");
+            }
+        }
         finally
         {
             cts.Cancel();

@@ -11,6 +11,8 @@ internal static class Program
 
         // TME Destek: "--destek" ya da TME-Destek.exe adıyla çalışan sade, sunucusuz kabuk (kontrol EDİLEN taraf).
         bool destek = AppMode.IsDestek(args);
+        // Seri iz kaydı (varsayılan kapalı): TME_SERIAL_TRACE=<dosya>; Destek'te ayrıca %LOCALAPPDATA%\TME-Kontrol\serial-trace.on.
+        Tme.Core.Devices.SerialTrace.StartFromEnvironment(allowOnFile: destek);
         if (!MainForm.EnsureWebView2Runtime(destek)) return;
 
         // Destek kullanıcının kalıcı ayarlarını okumaz/yazmaz: dinleyici, relay, keşif kapalı; onay zorunlu;
@@ -46,6 +48,7 @@ internal static class Program
             try { await controllers.DisposeAsync(); } catch { }
             try { await host.DisposeAsync(); } catch { }
         }).Wait(TimeSpan.FromSeconds(5));
+        Tme.Core.Devices.SerialTrace.Stop();
     }
 }
 

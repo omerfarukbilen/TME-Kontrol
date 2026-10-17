@@ -35,6 +35,7 @@ public sealed class FreePairAvrdudeFactAttribute : FactAttribute
 /// Uçtan uca Uno yüklemesi: avrdude ↔ \\.\CNCA0 ↔ com0com ↔ Com0comEndpoint(\\.\CNCB0) ↔ SerialBridge ↔ Mux (TCP)
 /// ↔ gecikme (internet RTT taklidi) ↔ SerialBridgeHost ↔ sahte Uno (Optiboot zamanlaması ile).
 /// </summary>
+[Collection("SeriPort")]
 public class SerialBridgeAvrdudeTests(ITestOutputHelper output)
 {
     private const string AppPath = @"\\.\CNCA0", PeerPath = @"\\.\CNCB0";
@@ -75,6 +76,9 @@ public class SerialBridgeAvrdudeTests(ITestOutputHelper output)
 
         // Hiç açılmamış com0com ucunun varsayılanı: 1200 baud. Açılışta bu uzağa gitmemeli.
         Native.SetCommState(AppPath, 1200);
+        // Zincir iz kaydı açıkken de geçmeli (tanılama zamanlamayı bozmamalı).
+        var tracePath = Path.Combine(Path.GetTempPath(), $"tme-avr-trace-{Guid.NewGuid():N}.log");
+        SerialTrace.Start(tracePath);
 
         var (host, controller) = await DeviceTestUtil.MuxPairAsync();
         await using (host)
@@ -119,8 +123,16 @@ public class SerialBridgeAvrdudeTests(ITestOutputHelper output)
             {
                 await client.DisposeAsync();
                 File.Delete(hex);
+                SerialTrace.Stop();
             }
         }
+        var trace = File.ReadAllLines(tracePath);
+        File.Delete(tracePath);
+        output.WriteLine($"İz: {trace.Length} satır; ilk 40:");
+        foreach (var l in trace.Take(40)) output.WriteLine(l);
+        Assert.Contains(trace, l => l.Contains(" host COM5 ← lines") && l.Contains("Dtr") && l.Contains("uygulandı"));
+        Assert.Contains(trace, l => l.Contains(" ctrl CNCB0 app→köprü n=") && l.Contains("30 20"));
+        Assert.Contains(trace, l => l.Contains(" ctrl CNCB0 köprü→app n=") && l.Contains("14 10"));
     }
 
     private static string IntelHex(byte[] data)

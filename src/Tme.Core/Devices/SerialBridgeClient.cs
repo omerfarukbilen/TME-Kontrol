@@ -46,13 +46,17 @@ public sealed class SerialBridgeClient : IAsyncDisposable
         };
         Stream link;
         try { link = await mux.OpenStreamAsync(target, ct).ConfigureAwait(false); }
-        catch (StreamOpenException ex) { throw DeviceException.FromWire(ex.Message); }
+        catch (StreamOpenException ex)
+        {
+            SerialTrace.Current?.Event("ctrl " + remotePort, "uzak port açılamadı: " + ex.Message);
+            throw DeviceException.FromWire(ex.Message);
+        }
 
         var c = new SerialBridgeClient(remotePort, local);
         c._run = Task.Run(async () =>
         {
-            try { await SerialBridge.RunAsync(link, local, initial, m => c.RemoteError?.Invoke(m), c._cts.Token).ConfigureAwait(false); }
-            catch { }
+            try { await SerialBridge.RunAsync(link, local, initial, m => c.RemoteError?.Invoke(m), c._cts.Token, "ctrl " + remotePort).ConfigureAwait(false); }
+            catch (Exception ex) { SerialTrace.Current?.Error("ctrl " + remotePort, "köprü", ex); }
             finally { try { await link.DisposeAsync().ConfigureAwait(false); } catch { } }
         });
         return c;

@@ -85,6 +85,7 @@ public sealed class Com0comEndpoint : ISerialEndpoint
     private SerialConfig _config = new();
     private SerialLines _lastOut = (SerialLines)0xFF;
     private readonly List<Com0comEscapeParser.Event> _initialEvents = [];
+    private readonly string _tag;
 
     public event Action<SerialConfig>? ConfigChanged;
     public event Action<SerialLines>? LinesChanged;
@@ -92,9 +93,15 @@ public sealed class Com0comEndpoint : ISerialEndpoint
     /// <param name="devicePath">Ör. \\.\CNCB0</param>
     public Com0comEndpoint(string devicePath)
     {
+        _tag = "ctrl " + devicePath.Replace(@"\\.\", "");
         _handle = Native.CreateFile(devicePath, Native.GENERIC_READ | Native.GENERIC_WRITE, 0, IntPtr.Zero,
             Native.OPEN_EXISTING, Native.FILE_FLAG_OVERLAPPED, IntPtr.Zero);
-        if (_handle.IsInvalid) throw new IOException($"{devicePath} açılamadı: {new Win32Exception().Message}");
+        if (_handle.IsInvalid)
+        {
+            var err = new Win32Exception();
+            SerialTrace.Current?.Event(_tag, $"open BAŞARISIZ win32={err.NativeErrorCode}");
+            throw new IOException($"{devicePath} açılamadı: {err.Message}");
+        }
         try
         {
             var to = new Native.COMMTIMEOUTS
@@ -106,7 +113,13 @@ public sealed class Com0comEndpoint : ISerialEndpoint
             EnableEscapeMode();
             _fs = new FileStream(_handle, FileAccess.ReadWrite, 0, isAsync: true);
         }
-        catch { _handle.Dispose(); throw; }
+        catch (Exception ex)
+        {
+            SerialTrace.Current?.Error(_tag, "open", ex);
+            _handle.Dispose();
+            throw;
+        }
+        SerialTrace.Current?.Event(_tag, "open tamam (escape modu)");
     }
 
     private void EnableEscapeMode()
@@ -126,6 +139,7 @@ public sealed class Com0comEndpoint : ISerialEndpoint
         var initial = new List<Com0comEscapeParser.Event>();
         _parser.Feed(outBuf.AsSpan(0, returned), _pending, initial);
         _initialEvents.AddRange(InitialStateEvents(initial));
+        SerialTrace.Current?.Event(_tag, $"açılış durumu (IOCTL_GET): {string.Join(", ", initial)}; iletilecek: {_initialEvents.Count}");
     }
 
     /// <summary>
@@ -150,7 +164,16 @@ public sealed class Com0comEndpoint : ISerialEndpoint
             _pendingPos = 0;
             int n;
             try { n = await _fs.ReadAsync(raw, ct).ConfigureAwait(false); }
-            catch (Exception) when (_handle.IsClosed) { return 0; }
+            catch (Exception ex) when (_handle.IsClosed)
+            {
+                SerialTrace.Current?.Event(_tag, $"okuma bitti (kapanış): {ex.GetType().Name}");
+                return 0;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                SerialTrace.Current?.Error(_tag, "okuma", ex);
+                throw;
+            }
             var events = new List<Com0comEscapeParser.Event>();
             _parser.Feed(raw.AsSpan(0, n), _pending, events);
             foreach (var e in events) OnEvent(e);
@@ -158,11 +181,13 @@ public sealed class Com0comEndpoint : ISerialEndpoint
         int take = Math.Min(buffer.Length, _pending.Count - _pendingPos);
         for (int i = 0; i < take; i++) buffer.Span[i] = _pending[_pendingPos + i];
         _pendingPos += take;
+        SerialTrace.Current?.Data(_tag, "app→köprü", buffer.Span[..take]);
         return take;
     }
 
     private void OnEvent(Com0comEscapeParser.Event e)
     {
+        SerialTrace.Current?.Event(_tag, $"app olayı {e}");
         switch (e)
         {
             case Com0comEscapeParser.BaudEvent b when b.Baud > 0 && b.Baud != _config.Baud:
@@ -188,20 +213,27 @@ public sealed class Com0comEndpoint : ISerialEndpoint
         }
     }
 
-    public ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken ct) => _fs.WriteAsync(data, ct);
+    public ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken ct)
+    {
+        SerialTrace.Current?.Data(_tag, "köprü→app", data.Span);
+        return _fs.WriteAsync(data, ct);
+    }
 
     public void ApplyConfig(SerialConfig config) { } // ayar uygulamanın tarafında; burada yok sayılır
 
     public void ApplyLines(SerialLines lines)
     {
-        Native.EscapeCommFunction(_handle, lines.HasFlag(SerialLines.Cts) ? Native.SETRTS : Native.CLRRTS);
-        Native.EscapeCommFunction(_handle, lines.HasFlag(SerialLines.Dsr) ? Native.SETDTR : Native.CLRDTR);
+        bool a = Native.EscapeCommFunction(_handle, lines.HasFlag(SerialLines.Cts) ? Native.SETRTS : Native.CLRRTS);
+        bool b = Native.EscapeCommFunction(_handle, lines.HasFlag(SerialLines.Dsr) ? Native.SETDTR : Native.CLRDTR);
+        SerialTrace.Current?.Event(_tag, $"uzak giriş hatları {lines} → app CTS={(lines.HasFlag(SerialLines.Cts) ? 1 : 0)} " +
+            $"DSR={(lines.HasFlag(SerialLines.Dsr) ? 1 : 0)} ({(a && b ? "ok" : "BAŞARISIZ")})");
     }
 
     public async ValueTask DisposeAsync()
     {
         try { await _fs.DisposeAsync().ConfigureAwait(false); } catch { }
         _handle.Dispose();
+        SerialTrace.Current?.Event(_tag, "close");
     }
 
     private static class Native
