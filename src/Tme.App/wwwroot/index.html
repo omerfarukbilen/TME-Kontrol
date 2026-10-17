@@ -3,406 +3,435 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="color-scheme" content="dark light" />
+<meta name="color-scheme" content="light dark" />
 <title>TME Kontrol</title>
 <link rel="stylesheet" href="app.css" />
 </head>
 <body>
 
-<!-- SVG ikon seti: 24 ızgara, 1.75 çizgi, kare uç. Tüm ikonlar currentColor ile çizilir. -->
+<!-- İkon seti: 24 ızgara, 1.6 çizgi, yuvarlak uç. Hepsi currentColor. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
-  <symbol id="i-connect" viewBox="0 0 24 24"><path d="M3 12h11M10 8l4 4-4 4M14 4h6v16h-6"/></symbol>
-  <symbol id="i-host" viewBox="0 0 24 24"><path d="M3 4h18v12H3zM8 20h8M12 16v4"/></symbol>
-  <symbol id="i-session" viewBox="0 0 24 24"><path d="M3 4h18v12H3zM8 20h8M12 16v4M10 7l5 3-2.2.7L11.5 13z"/></symbol>
-  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M13 4h4v4h-4zM7 10h4v4H7zM15 16h4v4h-4z"/></symbol>
-  <symbol id="i-copy" viewBox="0 0 24 24"><path d="M8 8h12v12H8zM16 8V4H4v12h4"/></symbol>
-  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></symbol>
-  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></symbol>
-  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
-  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
-  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
-  <symbol id="i-key" viewBox="0 0 24 24"><path d="M2 6h20v12H2zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
-  <symbol id="i-panel" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM15 4v16"/></symbol>
-  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8M6.34 6.34a8 8 0 1 0 11.32 0"/></symbol>
-  <symbol id="i-ether" viewBox="0 0 24 24"><path d="M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4"/></symbol>
-  <symbol id="i-usb" viewBox="0 0 24 24"><path d="M12 17V3M9.5 5.5L12 3l2.5 2.5M12 14l-5-2.5V8M12 11.5l5-2.5V7M5.5 6h3v2h-3zM15.5 5h3v2h-3zM12 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/></symbol>
-  <symbol id="i-serial" viewBox="0 0 24 24"><path d="M3 7h18l-2 10H5zM7.5 10.5h.01M10.5 10.5h.01M13.5 10.5h.01M16.5 10.5h.01M9 13.5h.01M12 13.5h.01M15 13.5h.01"/></symbol>
-  <symbol id="i-tunnel" viewBox="0 0 24 24"><path d="M3 20v-9a9 9 0 0 1 18 0v9M7 20v-9a5 5 0 0 1 10 0v9M2 20h6M16 20h6"/></symbol>
-  <symbol id="i-info" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5h.01"/></symbol>
-  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></symbol>
-  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3L2 20h20zM12 10v4M12 17h.01"/></symbol>
-  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6zM8.5 12l2.5 2.5 4.5-5"/></symbol>
-  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14l4-4M8.5 11.5L6 14a3 3 0 0 0 4.24 4.24L12.5 16M15.5 12.5L18 10a3 3 0 0 0-4.24-4.24L11.5 8"/></symbol>
-  <symbol id="i-unlink" viewBox="0 0 24 24"><path d="M8.5 11.5L6 14a3 3 0 0 0 4.24 4.24L12.5 16M15.5 12.5L18 10a3 3 0 0 0-4.24-4.24L11.5 8M4 4l16 16"/></symbol>
-  <symbol id="i-relay" viewBox="0 0 24 24"><path d="M2 12h5M17 12h5M7 7h10v10H7zM10 12h4"/></symbol>
-  <symbol id="i-direct" viewBox="0 0 24 24"><path d="M3 12h17M15 7l5 5-5 5"/></symbol>
-  <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.5 2"/></symbol>
-  <symbol id="i-radar" viewBox="0 0 24 24"><path d="M12 11h.01v2H12zM8.46 15.54a5 5 0 0 1 0-7.08M15.54 8.46a5 5 0 0 1 0 7.08M5.64 18.36a9 9 0 0 1 0-12.72M18.36 5.64a9 9 0 0 1 0 12.72"/></symbol>
-  <symbol id="i-lock" viewBox="0 0 24 24"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4M12 15v2"/></symbol>
-  <symbol id="i-text" viewBox="0 0 24 24"><path d="M4 7V4h16v3M12 4v16M8 20h8"/></symbol>
-  <symbol id="i-clipboard" viewBox="0 0 24 24"><path d="M9 3h6v3H9zM7 4.5H4V21h16V4.5h-3"/></symbol>
-  <symbol id="i-chip" viewBox="0 0 24 24"><path d="M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></symbol>
-  <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M5 3l14 7-6.5 2L10 19z"/></symbol>
-  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M4 20h16"/></symbol>
+  <symbol id="i-connect" viewBox="0 0 24 24"><path d="M4 12h12M12 7l5 5-5 5"/><path d="M20 5v14"/></symbol>
+  <symbol id="i-host" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M9 20h6M12 16.5V20"/></symbol>
+  <symbol id="i-session" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M9 20h6M12 16.5V20"/><path d="M10.5 8l4 2.5-4 2.5z"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.75"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4.5 9V4.5H9M15 4.5h4.5V9M19.5 15v4.5H15M9 19.5H4.5V15"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3.5v7.5"/><path d="M6.7 6.7a7.5 7.5 0 1 0 10.6 0"/></symbol>
+  <symbol id="i-ether" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/></symbol>
+  <symbol id="i-usb" viewBox="0 0 24 24"><path d="M12 17V3.5M9.5 6L12 3.5 14.5 6M12 14l-4.5-2.5V9M12 11.5l4.5-2.5V7.5"/><circle cx="7.5" cy="8" r="1.2"/><rect x="15.3" y="5.3" width="2.4" height="2.4" rx=".4"/><circle cx="12" cy="19" r="2"/></symbol>
+  <symbol id="i-serial" viewBox="0 0 24 24"><path d="M3.5 7.5h17l-2 9h-13z"/><path d="M8 10.5h.01M11 10.5h.01M14 10.5h.01M17 10.5h.01M9.5 13.5h.01M12.5 13.5h.01M15.5 13.5h.01"/></symbol>
+  <symbol id="i-tunnel" viewBox="0 0 24 24"><path d="M3.5 20v-8.5a8.5 8.5 0 0 1 17 0V20"/><path d="M8 20v-8.5a4 4 0 0 1 8 0V20M2 20h20"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.75h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 15.5H3z"/><path d="M12 10v4M12 16.75h.01"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5l7.5 2.8v5.4c0 4.3-3.1 7.6-7.5 8.8-4.4-1.2-7.5-4.5-7.5-8.8V6.3z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14l4-4"/><path d="M8.5 11.5L6.3 13.7a3 3 0 0 0 4.2 4.2l2.2-2.2M15.5 12.5l2.2-2.2a3 3 0 0 0-4.2-4.2l-2.2 2.2"/></symbol>
+  <symbol id="i-unlink" viewBox="0 0 24 24"><path d="M8.5 11.5L6.3 13.7a3 3 0 0 0 4.2 4.2l2.2-2.2M15.5 12.5l2.2-2.2a3 3 0 0 0-4.2-4.2l-2.2 2.2M4.5 4.5l15 15"/></symbol>
+  <symbol id="i-relay" viewBox="0 0 24 24"><path d="M2.5 12H7M17 12h4.5"/><circle cx="12" cy="12" r="5"/></symbol>
+  <symbol id="i-direct" viewBox="0 0 24 24"><path d="M3.5 12h16M14.5 7l5 5-5 5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></symbol>
+  <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="3.5" rx="1"/><path d="M7.5 4.75H6a1.5 1.5 0 0 0-1.5 1.5V19.5A1.5 1.5 0 0 0 6 21h12a1.5 1.5 0 0 0 1.5-1.5V6.25A1.5 1.5 0 0 0 18 4.75h-1.5"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5"/></symbol>
+  <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M6 4l12 6.5-5.5 1.5L10 17.5z"/></symbol>
+  <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5.5M6.5 11L12 5.5 17.5 11"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
-  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
-  <symbol id="i-brand" viewBox="0 0 24 24"><path d="M13 13h8v8h-8zM11 11L13 13"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+  <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.2"/><path d="M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol>
 </svg>
 
 <!-- HOST GÜVENLİK BANDI: bu makineye bağlı oturum varken sabit görünür, kapatılamaz. -->
 <div class="band band-host" id="hostBand" role="alert" hidden>
-  <svg class="ico"><use href="#i-cursor"/></svg>
+  <span class="band-dot" aria-hidden="true"></span>
   <strong>Bu bilgisayar uzaktan kontrol ediliyor</strong>
   <span class="band-who" id="hostBandWho"></span>
-  <span class="band-time mono" id="hostBandTime">00:00:00</span>
-  <button class="band-btn" id="hostBandKick" type="button">Tüm oturumları sonlandır</button>
+  <span class="band-time num" id="hostBandTime">00:00:00</span>
+  <button class="band-btn" id="hostBandKick" type="button">Tümünü sonlandır</button>
 </div>
 
 <div class="app" id="app">
 
-  <!-- ===== Kabuk ===== -->
   <div class="shell" id="shell">
-    <nav class="rail" aria-label="Ana gezinme">
+    <!-- ===== Kenar çubuğu ===== -->
+    <nav class="side" aria-label="Ana gezinme">
       <div class="brand">
-        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8"/><use href="#i-brand"/></svg>
-        <div class="brand-text"><strong>TME</strong><span>Kontrol</span></div>
+        <svg class="brand-mark" viewBox="0 0 28 28" aria-hidden="true">
+          <circle cx="7" cy="14" r="3.5"/><circle cx="21" cy="14" r="3.5"/><path d="M10.5 14h7"/>
+        </svg>
+        <span class="brand-name">TME Kontrol</span>
       </div>
 
-      <div class="nav" role="list">
+      <div class="nav">
         <button class="nav-item active" data-view="connect" title="Bağlan (Alt+1)" type="button" aria-current="page">
-          <svg class="ico"><use href="#i-connect"/></svg><span>Bağlan</span><kbd>1</kbd>
+          <svg class="ico"><use href="#i-connect"/></svg><span>Bağlan</span>
         </button>
         <button class="nav-item" data-view="host" title="Bu Bilgisayar (Alt+2)" type="button">
-          <svg class="ico"><use href="#i-host"/></svg><span>Bu Bilgisayar</span><kbd>2</kbd>
+          <svg class="ico"><use href="#i-host"/></svg><span>Bu Bilgisayar</span>
         </button>
-        <button class="nav-item" data-view="session" title="Oturum" id="navSession" type="button" disabled>
+        <button class="nav-item" data-view="session" title="Açık oturum" id="navSession" type="button" disabled>
           <svg class="ico"><use href="#i-session"/></svg><span>Oturum</span><em class="count" id="sessCount" hidden>0</em>
         </button>
         <button class="nav-item" data-view="settings" title="Ayarlar (Alt+3)" type="button">
-          <svg class="ico"><use href="#i-settings"/></svg><span>Ayarlar</span><kbd>3</kbd>
+          <svg class="ico"><use href="#i-settings"/></svg><span>Ayarlar</span>
         </button>
       </div>
 
-      <div class="rail-foot">
-        <div class="rail-id">
-          <span class="label">Kimliğiniz</span>
-          <span class="mono" id="railId">— — —</span>
+      <div class="side-foot">
+        <button class="mock-btn" id="mockIncoming" type="button" hidden>Gelen isteği dene</button>
+        <div class="me">
+          <span class="me-label">Kimliğiniz</span>
+          <span class="me-id num" id="railId">— — —</span>
+          <span class="me-status"><span class="dot" id="railLed"></span><span id="railStatusText">başlatılıyor</span></span>
         </div>
-        <div class="rail-status" id="railStatus">
-          <span class="led" id="railLed"></span><span id="railStatusText">başlatılıyor</span>
-        </div>
-        <button class="rail-mock" id="mockIncoming" type="button" hidden>Gelen isteği dene</button>
+        <span class="mock-flag" id="mockFlag" hidden>Önizleme verisi</span>
       </div>
     </nav>
 
-    <div class="main">
-      <header class="topbar">
-        <h1 id="pageTitle">Bağlan</h1>
-        <div class="readouts" id="readouts">
-          <span class="readout"><span class="label">Dinleme</span><b id="roListen" class="mono">—</b></span>
-          <span class="readout"><span class="label">Relay</span><b id="roRelay">—</b></span>
-          <span class="readout"><span class="label">Yerel ağ</span><b id="roLan" class="mono">—</b></span>
-          <span class="readout mock-flag" id="mockFlag" hidden><b>ÖNİZLEME</b></span>
-        </div>
-      </header>
+    <main class="main">
+      <h1 class="sr" id="pageTitle">Bağlan</h1>
 
-      <div class="views">
+      <!-- ===== Bağlan ===== -->
+      <section class="view active" id="view-connect" aria-label="Bağlan">
+        <div class="connect">
+          <div class="link-art" id="linkArt" data-state="idle" aria-hidden="true">
+            <svg viewBox="0 0 480 132" id="linkSvg">
+              <!-- düğümler -->
+              <g class="la-node la-left" transform="translate(84 66)">
+                <circle class="la-halo" r="44"/>
+                <circle class="la-ring" r="34"/>
+                <circle class="la-disc" r="34"/>
+                <g class="la-glyph"><rect x="-13" y="-10" width="26" height="16" rx="2.5"/><path d="M-17 10h34"/></g>
+              </g>
+              <g class="la-node la-right" transform="translate(396 66)">
+                <circle class="la-halo" r="44"/>
+                <circle class="la-ring" r="34"/>
+                <circle class="la-disc" r="34"/>
+                <g class="la-glyph"><rect x="-13" y="-12" width="26" height="17" rx="2.5"/><path d="M-5 11h10M0 5v6"/></g>
+              </g>
+              <!-- hat -->
+              <path class="la-track" d="M122 66 C178 40 302 92 358 66"/>
+              <path class="la-draw" id="laDraw" pathLength="100" d="M122 66 C178 40 302 92 358 66"/>
+              <g class="la-break">
+                <path class="la-half la-half-l" d="M122 66 C150 53 194 56.5 240 66"/>
+                <path class="la-half la-half-r" d="M240 66 C286 75.5 330 79 358 66"/>
+              </g>
+              <circle class="la-wave" cx="240" cy="66" r="10"/>
+              <g id="laPackets"></g>
+            </svg>
+          </div>
 
-        <!-- ===== Bağlan ===== -->
-        <section class="view active" id="view-connect" aria-labelledby="pageTitle">
-          <div class="tiles connect-grid">
-            <div class="tile connect-form">
-              <div class="tile-head"><span class="label">Uzak bilgisayar</span></div>
-              <form class="form" id="connectForm" autocomplete="off" novalidate>
-                <label class="field">
-                  <span class="label">Kimlik veya adres</span>
-                  <input id="connTarget" class="input input-id mono" spellcheck="false" placeholder="123 456 789" aria-describedby="connTargetHelp" />
-                  <span class="help" id="connTargetHelp">9 haneli kimlik, IP adresi ya da ad:port</span>
-                </label>
-                <label class="field">
-                  <span class="label">Parola</span>
-                  <span class="input-wrap">
-                    <input id="connPass" class="input mono" type="password" placeholder="karşı taraftaki parola" />
-                    <button class="input-btn" id="connPassShow" type="button" aria-label="Parolayı göster" aria-pressed="false"><svg class="ico"><use href="#i-eye"/></svg></button>
-                  </span>
-                </label>
-                <div class="field">
-                  <span class="label" id="connModeLbl">Yol</span>
-                  <div class="seg" id="connMode" role="radiogroup" aria-labelledby="connModeLbl">
-                    <button type="button" role="radio" aria-checked="true" data-mode="auto" class="active">Otomatik</button>
-                    <button type="button" role="radio" aria-checked="false" data-mode="direct"><svg class="ico"><use href="#i-direct"/></svg>Doğrudan</button>
-                    <button type="button" role="radio" aria-checked="false" data-mode="relay"><svg class="ico"><use href="#i-relay"/></svg>Relay</button>
+          <h2 class="greet" id="greet">Merhaba</h2>
+
+          <form class="composer" id="connectForm" autocomplete="off" novalidate>
+            <label class="sr" for="connTarget">Kimlik veya adres</label>
+            <input id="connTarget" class="composer-target" spellcheck="false" placeholder="Kimlik, IP ya da ad:port" />
+            <div class="composer-row">
+              <span class="pass">
+                <svg class="ico"><use href="#i-lock"/></svg>
+                <label class="sr" for="connPass">Parola</label>
+                <input id="connPass" type="password" placeholder="Parola" />
+                <button class="icon-btn sm" id="connPassShow" type="button" aria-label="Parolayı göster" aria-pressed="false"><svg class="ico"><use href="#i-eye"/></svg></button>
+              </span>
+              <span class="grow"></span>
+              <div class="pop-wrap">
+                <button class="pill" id="modeBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="modeMenu">
+                  <span id="modeLabel">Otomatik</span><svg class="ico"><use href="#i-chev"/></svg>
+                </button>
+                <div class="menu" id="modeMenu" hidden>
+                  <div id="connMode" role="radiogroup" aria-label="Bağlantı yolu">
+                    <button type="button" role="radio" aria-checked="true" data-mode="auto" class="active"><b>Otomatik</b><small>Önce doğrudan, olmazsa relay</small></button>
+                    <button type="button" role="radio" aria-checked="false" data-mode="direct"><b>Doğrudan</b><small>Yalnız yerel ağ ya da açık port</small></button>
+                    <button type="button" role="radio" aria-checked="false" data-mode="relay"><b>Relay</b><small>Sunucu üzerinden</small></button>
                   </div>
                 </div>
-                <button class="btn btn-primary btn-lg" id="connectBtn" type="submit">
-                  <span id="connectBtnText">Bağlan</span><svg class="ico"><use href="#i-arrow"/></svg>
-                </button>
-
-                <!-- Bağlanma ilerlemesi -->
-                <div class="progress" id="connProgress" hidden aria-live="polite">
-                  <ol class="steps" id="connSteps">
-                    <li data-step="connecting"><i></i><span>Adres</span></li>
-                    <li data-step="handshake"><i></i><span>Şifreleme</span></li>
-                    <li data-step="waiting-approval"><i></i><span>Onay</span></li>
-                    <li data-step="connected"><i></i><span>Bağlandı</span></li>
-                  </ol>
-                  <div class="progress-msg"><span id="connProgressText">—</span><button class="link-btn" id="connCancel" type="button">Vazgeç</button></div>
-                </div>
-              </form>
-
-              <div class="open-sessions" id="openSessionsBox" hidden>
-                <div class="tile-head sub"><span class="label">Açık oturumlar</span></div>
-                <ul class="rows" id="openSessions"></ul>
               </div>
+              <button class="send" id="connectBtn" type="submit" title="Bağlan">
+                <span class="sr" id="connectBtnText">Bağlan</span><svg class="ico"><use href="#i-arrow-up"/></svg>
+              </button>
             </div>
+          </form>
 
-            <div class="tile">
-              <div class="tile-head">
-                <span class="label"><svg class="ico"><use href="#i-radar"/></svg>Ağda bulunanlar</span>
-                <span class="tile-meta" id="discMeta">taranıyor</span>
-              </div>
-              <table class="table" aria-label="Ağda bulunan bilgisayarlar">
-                <thead><tr><th>Ad</th><th>Kimlik</th><th>Adres</th><th class="num">Görülme</th><th></th></tr></thead>
-                <tbody id="discoveryList"></tbody>
-              </table>
+          <div class="progress" id="connProgress" hidden aria-live="polite">
+            <ol class="steps" id="connSteps">
+              <li data-step="connecting">Adres</li>
+              <li data-step="handshake">Şifreleme</li>
+              <li data-step="waiting-approval">Onay</li>
+              <li data-step="connected">Bağlandı</li>
+            </ol>
+            <div class="progress-msg"><span id="connProgressText">—</span><button class="text-btn" id="connCancel" type="button">Vazgeç</button></div>
+          </div>
+
+          <div class="shelf" id="openSessionsBox" hidden>
+            <span class="shelf-label">Açık oturumlar</span>
+            <ul class="chips" id="openSessions"></ul>
+          </div>
+          <div class="shelf">
+            <span class="shelf-label">Son bağlantılar</span>
+            <ul class="chips" id="historyList"></ul>
+          </div>
+          <div class="shelf">
+            <span class="shelf-label">Ağda bulunanlar <span class="shelf-meta" id="discMeta"></span></span>
+            <ul class="chips" id="discoveryList"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== Bu Bilgisayar ===== -->
+      <section class="view" id="view-host" aria-label="Bu Bilgisayar">
+        <div class="page">
+          <h2 class="page-title">Bu bilgisayar</h2>
+          <p class="page-sub">Bağlanacak kişiye kimliği ve parolayı söyleyin.</p>
+
+          <div class="id-card">
+            <div class="id-row">
+              <span class="cap">Kimlik</span>
+              <output class="id-num num" id="hostId">— — —</output>
+              <span class="id-actions">
+                <button class="icon-btn" id="copyId" type="button" aria-label="Kimliği kopyala" title="Kopyala"><svg class="ico"><use href="#i-copy"/></svg></button>
+              </span>
             </div>
-
-            <div class="tile">
-              <div class="tile-head">
-                <span class="label"><svg class="ico"><use href="#i-clock"/></svg>Son bağlantılar</span>
-              </div>
-              <table class="table" aria-label="Son bağlantılar">
-                <thead><tr><th>Ad</th><th>Hedef</th><th>Yol</th><th class="num">Tarih</th><th></th></tr></thead>
-                <tbody id="historyList"></tbody>
-              </table>
+            <div class="id-row">
+              <span class="cap">Parola</span>
+              <output class="id-pass num" id="hostPass">••••••••</output>
+              <span class="id-actions">
+                <button class="icon-btn" id="showPass" type="button" aria-label="Parolayı göster" aria-pressed="false" title="Göster"><svg class="ico"><use href="#i-eye"/></svg></button>
+                <button class="icon-btn" id="copyPass" type="button" aria-label="Parolayı kopyala" title="Kopyala"><svg class="ico"><use href="#i-copy"/></svg></button>
+                <button class="icon-btn" id="newPass" type="button" aria-label="Yeni parola üret" title="Yeni parola"><svg class="ico"><use href="#i-refresh"/></svg></button>
+              </span>
+            </div>
+            <div class="id-foot">
+              <label class="switch"><input type="checkbox" id="setEnabled"><span class="sw" aria-hidden="true"></span><span class="sw-text">Bağlantılara açık</span></label>
+              <span class="status" id="hostStatus"><span class="dot"></span><span>—</span></span>
             </div>
           </div>
-        </section>
 
-        <!-- ===== Bu Bilgisayar ===== -->
-        <section class="view" id="view-host" aria-labelledby="pageTitle">
-          <div class="tiles host-grid">
-            <div class="tile host-id">
-              <div class="tile-head"><span class="label">Bu bilgisayara bağlanmak için</span></div>
-              <div class="cred">
-                <div class="cred-row">
-                  <span class="label">Kimlik</span>
-                  <output class="cred-val mono" id="hostId">— — —</output>
-                  <button class="btn btn-icon" id="copyId" type="button" aria-label="Kimliği kopyala" title="Kopyala"><svg class="ico"><use href="#i-copy"/></svg></button>
-                </div>
-                <div class="cred-row">
-                  <span class="label">Tek seferlik parola</span>
-                  <output class="cred-val mono" id="hostPass">••••••••</output>
-                  <span class="cred-actions">
-                    <button class="btn btn-icon" id="showPass" type="button" aria-label="Parolayı göster" aria-pressed="false" title="Göster"><svg class="ico"><use href="#i-eye"/></svg></button>
-                    <button class="btn btn-icon" id="copyPass" type="button" aria-label="Parolayı kopyala" title="Kopyala"><svg class="ico"><use href="#i-copy"/></svg></button>
-                    <button class="btn btn-icon" id="newPass" type="button" aria-label="Yeni parola üret" title="Yeni parola"><svg class="ico"><use href="#i-refresh"/></svg></button>
-                  </span>
-                </div>
-              </div>
-              <dl class="kv" id="hostKv"></dl>
-            </div>
+          <div class="block" id="hostSessBox" hidden>
+            <h3 class="block-title">Bağlı olanlar <span class="muted" id="hostSessMeta">0</span></h3>
+            <ul class="rows" id="hostSessions"></ul>
+          </div>
 
-            <div class="tile host-access">
-              <div class="tile-head"><span class="label"><svg class="ico"><use href="#i-shield"/></svg>Erişim</span></div>
-              <div class="switches">
-                <label class="switch"><input type="checkbox" id="setEnabled"><span class="sw" aria-hidden="true"></span><span class="sw-text">Gelen bağlantılara izin ver</span></label>
+          <details class="more">
+            <summary><svg class="ico"><use href="#i-chev"/></svg>Gelişmiş</summary>
+            <div class="more-body">
+              <div class="switch-list">
                 <label class="switch"><input type="checkbox" id="setConsent"><span class="sw" aria-hidden="true"></span><span class="sw-text">Her bağlantıda onayımı iste</span></label>
                 <label class="switch"><input type="checkbox" id="setDiscovery"><span class="sw" aria-hidden="true"></span><span class="sw-text">Yerel ağda görünür ol</span></label>
                 <label class="switch"><input type="checkbox" id="setRelay"><span class="sw" aria-hidden="true"></span><span class="sw-text">Relay sunucusunu kullan</span></label>
               </div>
-              <div class="tile-head sub"><span class="label">Onay penceresinde varsayılan izinler</span></div>
+              <h4 class="sub-title">Onay penceresinde varsayılan izinler</h4>
               <div class="checks" id="defaultPerms"></div>
+              <h4 class="sub-title">Durum</h4>
+              <dl class="kv" id="hostKv"></dl>
             </div>
+          </details>
+        </div>
+      </section>
 
-            <div class="tile host-sessions">
-              <div class="tile-head">
-                <span class="label"><svg class="ico"><use href="#i-cursor"/></svg>Gelen oturumlar</span>
-                <span class="tile-meta" id="hostSessMeta">0</span>
+      <!-- ===== Ayarlar ===== -->
+      <section class="view" id="view-settings" aria-label="Ayarlar">
+        <div class="page">
+          <h2 class="page-title">Ayarlar</h2>
+          <form class="form" id="settingsForm" novalidate>
+            <label class="field"><span class="field-label">Görünen ad</span><input id="setDisplayName" class="input" /></label>
+            <label class="field"><span class="field-label">Relay sunucusu</span><input id="setRelayAddr" class="input num" placeholder="relay.ornek.com:47900" spellcheck="false" /></label>
+            <div class="field">
+              <span class="field-label" id="themeLbl">Görünüm</span>
+              <div class="seg" id="themeSeg" role="radiogroup" aria-labelledby="themeLbl">
+                <button type="button" role="radio" data-theme="system" class="active" aria-checked="true">Sistem</button>
+                <button type="button" role="radio" data-theme="light">Açık</button>
+                <button type="button" role="radio" data-theme="dark">Koyu</button>
               </div>
-              <table class="table" aria-label="Bu bilgisayara bağlı oturumlar">
-                <thead><tr><th>Bağlanan</th><th>Adres</th><th>İzinler</th><th class="num">Süre</th><th></th></tr></thead>
-                <tbody id="hostSessions"></tbody>
-              </table>
             </div>
-          </div>
-        </section>
+            <div class="form-actions"><button class="btn primary" type="submit">Kaydet</button></div>
+          </form>
 
-        <!-- ===== Ayarlar ===== -->
-        <section class="view" id="view-settings" aria-labelledby="pageTitle">
-          <div class="tiles settings-grid">
-            <div class="tile">
-              <div class="tile-head"><span class="label">Genel</span></div>
-              <form class="form" id="settingsForm" novalidate>
-                <label class="field"><span class="label">Görünen ad</span><input id="setDisplayName" class="input" /></label>
-                <label class="field"><span class="label">Relay sunucu adresi</span><input id="setRelayAddr" class="input mono" placeholder="relay.ornek.com:47900" spellcheck="false" /></label>
-                <div class="field">
-                  <span class="label" id="themeLbl">Tema</span>
-                  <div class="seg" id="themeSeg" role="radiogroup" aria-labelledby="themeLbl">
-                    <button type="button" role="radio" data-theme="system">Sistem</button>
-                    <button type="button" role="radio" data-theme="light">Açık</button>
-                    <button type="button" role="radio" data-theme="dark">Koyu</button>
-                  </div>
-                </div>
-                <div class="form-actions"><button class="btn btn-primary" type="submit">Kaydet</button></div>
-              </form>
-            </div>
-            <div class="tile">
-              <div class="tile-head"><span class="label">Uygulama</span></div>
-              <dl class="kv" id="appKv"></dl>
-              <div class="tile-head sub"><span class="label">Klavye</span></div>
-              <dl class="kv">
-                <div><dt>Ekran değiştir</dt><dd><kbd>Alt</kbd> + <kbd>1</kbd>–<kbd>3</kbd></dd></div>
-                <div><dt>Oturum paneli</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd></dd></div>
-                <div><dt>Uzak ekrandan çık</dt><dd>odak tuvaldeyken <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Esc</kbd></dd></div>
-              </dl>
-            </div>
+          <div class="block">
+            <h3 class="block-title">Uygulama</h3>
+            <dl class="kv" id="appKv"></dl>
           </div>
-        </section>
-      </div>
-    </div>
+          <div class="block">
+            <h3 class="block-title">Kısayollar</h3>
+            <dl class="kv">
+              <div><dt>Ekran değiştir</dt><dd><kbd>Alt</kbd> <kbd>1</kbd>–<kbd>3</kbd></dd></div>
+              <div><dt>Oturum çekmecesi</dt><dd><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd></dd></div>
+              <div><dt>Uzak ekrandan çık</dt><dd><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Esc</kbd></dd></div>
+            </dl>
+          </div>
+        </div>
+      </section>
+    </main>
   </div>
 
   <!-- ===== Oturum (tam pencere) ===== -->
   <section class="session" id="session" hidden aria-label="Uzak oturum">
     <header class="s-bar">
-      <button class="btn btn-icon btn-flat" id="sBack" type="button" aria-label="Ana ekrana dön (oturum açık kalır)" title="Geri"><svg class="ico"><use href="#i-back"/></svg></button>
+      <button class="icon-btn" id="sBack" type="button" aria-label="Ana ekrana dön (oturum açık kalır)" title="Geri"><svg class="ico"><use href="#i-back"/></svg></button>
       <div class="s-tabs" id="sTabs" role="tablist" aria-label="Açık oturumlar"></div>
-      <div class="gauges" id="gauges" aria-label="Bağlantı göstergeleri">
-        <span class="gauge"><span class="label">FPS</span><b class="mono" id="gFps">—</b></span>
-        <span class="gauge" id="gRttBox"><span class="label">Gecikme</span><b class="mono" id="gRtt">—</b><i>ms</i></span>
-        <span class="gauge"><span class="label">Bant</span><b class="mono" id="gKbps">—</b><i>kbps</i></span>
-        <span class="gauge"><span class="label">Codec</span><b class="mono" id="gCodec">—</b></span>
+      <span class="grow"></span>
+      <div class="live" id="gauges" aria-label="Bağlantı göstergeleri">
+        <span class="live-dot" id="liveDot"></span>
+        <span class="live-v"><b class="num" id="gFps">—</b><small>fps</small></span>
+        <span class="live-v" id="gRttBox"><b class="num" id="gRtt">—</b><small>ms</small></span>
       </div>
       <div class="s-actions">
-        <button class="btn btn-icon btn-flat" id="sCad" type="button" title="Ctrl+Alt+Del gönder" aria-label="Ctrl+Alt+Del gönder"><svg class="ico"><use href="#i-key"/></svg></button>
-        <button class="btn btn-icon btn-flat" id="sFull" type="button" title="Tam ekran" aria-label="Tam ekran"><svg class="ico"><use href="#i-full"/></svg></button>
-        <button class="btn btn-icon btn-flat" id="sPanelBtn" type="button" title="Yan panel (Ctrl+Shift+P)" aria-label="Yan paneli aç/kapat" aria-pressed="true" aria-controls="sPanel"><svg class="ico"><use href="#i-panel"/></svg></button>
-        <button class="btn btn-danger" id="sDisconnect" type="button"><svg class="ico"><use href="#i-power"/></svg><span>Kes</span></button>
+        <button class="icon-btn" id="sCad" type="button" title="Ctrl+Alt+Del gönder" aria-label="Ctrl+Alt+Del gönder"><svg class="ico"><use href="#i-key"/></svg></button>
+        <button class="icon-btn" id="sFull" type="button" title="Tam ekran" aria-label="Tam ekran"><svg class="ico"><use href="#i-full"/></svg></button>
+        <button class="icon-btn" id="sPanelBtn" type="button" title="Araçlar (Ctrl+Shift+P)" aria-label="Araç çekmecesini aç/kapat" aria-pressed="false" aria-controls="sPanel"><svg class="ico"><use href="#i-panel"/></svg></button>
+        <button class="btn quiet-danger" id="sDisconnect" type="button"><span>Kes</span></button>
       </div>
     </header>
 
     <!-- KONTROLCÜ GÜVENLİK BANDI: oturum açıkken sabit, kapatılamaz -->
     <div class="band band-ctl" role="status">
-      <svg class="ico"><use href="#i-cursor"/></svg>
-      <strong>Uzak oturum açık</strong>
-      <span id="sBandWho">—</span>
+      <span class="band-dot" aria-hidden="true"></span>
+      <strong id="sBandWho">—</strong>
       <span class="band-perms" id="sBandPerms"></span>
-      <span class="band-time mono" id="sBandTime">00:00:00</span>
+      <span class="band-time num" id="sBandTime">00:00:00</span>
     </div>
 
-    <div class="s-body" id="sBody">
+    <div class="s-body no-panel" id="sBody">
       <div class="stage" id="stage">
         <canvas id="screen" aria-label="Uzak ekran. Klavye girdisi için tıklayın."></canvas>
         <div class="stage-hint" id="screenHint">bağlanıyor…</div>
+        <span class="scan" id="scan" aria-hidden="true"></span>
       </div>
 
-      <aside class="s-panel" id="sPanel" aria-label="Oturum araçları">
-        <div class="p-tabs" role="tablist" aria-label="Oturum araçları" id="pTabs">
-          <button role="tab" id="pt-screen" aria-controls="pp-screen" aria-selected="true" tabindex="0"><svg class="ico"><use href="#i-host"/></svg><span>Ekran</span></button>
-          <button role="tab" id="pt-ether" aria-controls="pp-ether" aria-selected="false" tabindex="-1"><svg class="ico"><use href="#i-ether"/></svg><span>Köprü</span><i class="tab-led" id="etherLed"></i></button>
-          <button role="tab" id="pt-devices" aria-controls="pp-devices" aria-selected="false" tabindex="-1"><svg class="ico"><use href="#i-usb"/></svg><span>Cihazlar</span><i class="tab-led" id="devLed"></i></button>
-          <button role="tab" id="pt-tunnels" aria-controls="pp-tunnels" aria-selected="false" tabindex="-1"><svg class="ico"><use href="#i-tunnel"/></svg><span>Tüneller</span></button>
-          <button role="tab" id="pt-info" aria-controls="pp-info" aria-selected="false" tabindex="-1"><svg class="ico"><use href="#i-info"/></svg><span>Bilgi</span></button>
+      <aside class="drawer" id="sPanel" aria-label="Oturum araçları">
+        <div class="tabs" role="tablist" aria-label="Oturum araçları" id="pTabs">
+          <button role="tab" id="pt-screen" aria-controls="pp-screen" aria-selected="true" tabindex="0">Ekran</button>
+          <button role="tab" id="pt-ether" aria-controls="pp-ether" aria-selected="false" tabindex="-1">Köprü<i class="tab-dot" id="etherLed"></i></button>
+          <button role="tab" id="pt-devices" aria-controls="pp-devices" aria-selected="false" tabindex="-1">Cihazlar<i class="tab-dot" id="devLed"></i></button>
+          <button role="tab" id="pt-tunnels" aria-controls="pp-tunnels" aria-selected="false" tabindex="-1">Tüneller</button>
+          <button role="tab" id="pt-info" aria-controls="pp-info" aria-selected="false" tabindex="-1">Bilgi</button>
         </div>
 
-        <!-- Ekran -->
-        <div class="p-page" role="tabpanel" id="pp-screen" aria-labelledby="pt-screen">
-          <div class="p-sec">
-            <div class="p-head"><span class="label">Monitör</span><span class="tile-meta" id="monMeta"></span></div>
-            <div class="monmap" id="monMap" role="radiogroup" aria-label="Uzak monitör"></div>
-          </div>
-          <div class="p-sec">
-            <div class="p-head"><span class="label" id="qLbl">Kalite</span></div>
-            <div class="seg seg-full" id="qualitySeg" role="radiogroup" aria-labelledby="qLbl">
-              <button type="button" role="radio" data-q="fast">Hız</button>
-              <button type="button" role="radio" data-q="balanced" class="active" aria-checked="true">Dengeli</button>
-              <button type="button" role="radio" data-q="high">Kalite</button>
+        <div class="pages">
+          <!-- Ekran -->
+          <div class="p-page" role="tabpanel" id="pp-screen" aria-labelledby="pt-screen">
+            <div class="p-sec">
+              <div class="p-head"><span>Monitör</span><span class="muted" id="monMeta"></span></div>
+              <div class="monmap" id="monMap" role="radiogroup" aria-label="Uzak monitör"></div>
             </div>
-            <div class="grid2">
-              <label class="field"><span class="label">En çok FPS</span>
-                <select class="input" id="qFps"><option value="15">15</option><option value="30" selected>30</option><option value="60">60</option></select></label>
-              <label class="field"><span class="label">Ölçek</span>
-                <select class="input" id="qScale"><option value="1">%100</option><option value="0.85" selected>%85</option><option value="0.6">%60</option></select></label>
+            <div class="p-sec">
+              <div class="p-head"><span id="qLbl">Görüntü</span></div>
+              <div class="seg full" id="qualitySeg" role="radiogroup" aria-labelledby="qLbl">
+                <button type="button" role="radio" data-q="fast">Akıcı</button>
+                <button type="button" role="radio" data-q="balanced" class="active" aria-checked="true">Dengeli</button>
+                <button type="button" role="radio" data-q="high">Net</button>
+              </div>
+              <div class="range">
+                <label for="qKbps">Azami bit hızı (Mbps)</label><output class="num" id="qKbpsOut" for="qKbps">10</output>
+                <input type="range" id="qKbps" min="1" max="20" step="1" value="10" />
+              </div>
+              <div class="pair">
+                <label class="field"><span class="field-label">En çok FPS</span>
+                  <select class="input" id="qFps"><option value="15">15</option><option value="30" selected>30</option><option value="60">60</option></select></label>
+                <label class="field"><span class="field-label">Ölçek</span>
+                  <select class="input" id="qScale"><option value="1">%100</option><option value="0.85" selected>%85</option><option value="0.6">%60</option></select></label>
+              </div>
+              <button class="btn block" id="sKeyframe" type="button"><svg class="ico"><use href="#i-refresh"/></svg>Görüntüyü tazele</button>
             </div>
-            <button class="btn btn-block" id="sKeyframe" type="button"><svg class="ico"><use href="#i-refresh"/></svg>Görüntüyü tazele</button>
-          </div>
-          <div class="p-sec">
-            <div class="p-head"><span class="label">Metin ve pano</span></div>
-            <textarea class="input" id="sText" rows="2" placeholder="Uzak tarafa yazılacak ya da panoya konacak metin"></textarea>
-            <div class="grid2">
-              <button class="btn" id="sTypeText" type="button"><svg class="ico"><use href="#i-text"/></svg>Yaz</button>
-              <button class="btn" id="sClip" type="button"><svg class="ico"><use href="#i-clipboard"/></svg>Panoya</button>
+            <div class="p-sec">
+              <div class="p-head"><span>Metin ve pano</span></div>
+              <textarea class="input" id="sText" rows="2" placeholder="Uzak tarafa yazılacak ya da panoya konacak metin"></textarea>
+              <div class="pair">
+                <button class="btn" id="sTypeText" type="button"><svg class="ico"><use href="#i-text"/></svg>Yaz</button>
+                <button class="btn" id="sClip" type="button"><svg class="ico"><use href="#i-clipboard"/></svg>Panoya</button>
+              </div>
             </div>
           </div>
-        </div>
 
-        <!-- Ağ köprüsü -->
-        <div class="p-page" role="tabpanel" id="pp-ether" aria-labelledby="pt-ether" hidden>
-          <div class="p-sec">
-            <div class="p-head"><span class="label">Ethernet köprüsü · katman 2</span></div>
-            <div class="state-line" id="etherState"><span class="led"></span><b>Kapalı</b><span class="state-sub"></span></div>
-            <label class="switch switch-lg"><input type="checkbox" id="etherToggle"><span class="sw" aria-hidden="true"></span><span class="sw-text">Köprüyü aç</span></label>
-            <p class="note">Açıkken bu bilgisayar, seçilen uzak ağ kartının bağlı olduğu ağa yerel bir kabloyla takılmış gibi görünür ("TME Uzak Ağ" adaptörü). DHCP, ARP, yayın ve PLC keşif paketleri geçer.</p>
-          </div>
-          <div class="p-sec">
-            <div class="p-head"><span class="label">Uzak ağ kartı</span><button class="link-btn" id="etherRefresh" type="button">Yenile</button></div>
-            <div class="nics" id="etherNics" role="radiogroup" aria-label="Uzak ağ kartı"></div>
-          </div>
-          <div class="p-sec">
-            <div class="p-head"><span class="label">Sürücüler</span></div>
-            <ul class="drivers" id="etherDrivers"></ul>
-          </div>
-          <div class="p-sec" id="etherStatsSec">
-            <div class="p-head"><span class="label">Trafik</span></div>
-            <dl class="kv kv-tight" id="etherStats"></dl>
-          </div>
-        </div>
-
-        <!-- Cihazlar -->
-        <div class="p-page" role="tabpanel" id="pp-devices" aria-labelledby="pt-devices" hidden>
-          <div class="p-sec">
-            <div class="p-head"><span class="label">Uzak cihazlar</span><button class="link-btn" id="devRefresh" type="button">Yenile</button></div>
-            <ul class="devices" id="devList"></ul>
-          </div>
-          <div class="p-sec">
-            <div class="p-head"><span class="label">Sürücüler</span></div>
-            <ul class="drivers" id="devDrivers"></ul>
-          </div>
-        </div>
-
-        <!-- Tüneller -->
-        <div class="p-page" role="tabpanel" id="pp-tunnels" aria-labelledby="pt-tunnels" hidden>
-          <div class="p-sec">
-            <div class="p-head"><span class="label" id="tunLbl">Yeni tünel</span></div>
-            <div class="seg seg-full" id="tunKind" role="radiogroup" aria-labelledby="tunLbl">
-              <button type="button" role="radio" data-kind="tcp" class="active" aria-checked="true">TCP</button>
-              <button type="button" role="radio" data-kind="udp">UDP</button>
-              <button type="button" role="radio" data-kind="socks">SOCKS5</button>
+          <!-- Ağ köprüsü -->
+          <div class="p-page" role="tabpanel" id="pp-ether" aria-labelledby="pt-ether" hidden>
+            <div class="flow" id="etherFlow" data-state="off" aria-hidden="true">
+              <svg viewBox="0 0 300 44"><circle class="f-node" cx="14" cy="22" r="5"/><circle class="f-node" cx="286" cy="22" r="5"/>
+                <path class="f-base" d="M24 22H276"/><path class="f-up" d="M24 19H276"/><path class="f-down" d="M276 25H24"/></svg>
+              <div class="flow-labels"><span>Bu bilgisayar</span><span id="etherFlowR">Uzak ağ</span></div>
             </div>
-            <form id="tunForm" class="tun-form" novalidate>
-              <label class="field"><span class="label">Yerel port</span><input class="input mono" id="tunLocal" inputmode="numeric" placeholder="0 = otomatik" /></label>
-              <label class="field tun-remote"><span class="label">Uzak host</span><input class="input mono" id="tunRHost" placeholder="192.168.0.10" spellcheck="false" /></label>
-              <label class="field tun-remote"><span class="label">Uzak port</span><input class="input mono" id="tunRPort" inputmode="numeric" placeholder="502" /></label>
-              <button class="btn btn-primary btn-block" type="submit"><svg class="ico"><use href="#i-plus"/></svg>Tünel ekle</button>
-            </form>
+            <div class="p-sec">
+              <label class="switch big"><input type="checkbox" id="etherToggle"><span class="sw" aria-hidden="true"></span><span class="sw-text">Ağ köprüsü</span></label>
+              <div class="state-line" id="etherState"><span class="dot"></span><b>Kapalı</b><span class="state-sub"></span></div>
+              <p class="note">Açıkken bu bilgisayar, seçilen uzak ağ kartının ağına kabloyla takılı gibi görünür. DHCP, ARP ve PLC keşif paketleri geçer.</p>
+            </div>
+            <div class="p-sec">
+              <div class="p-head"><span>Uzak ağ kartı</span><button class="text-btn" id="etherRefresh" type="button">Yenile</button></div>
+              <div class="opts" id="etherNics" role="radiogroup" aria-label="Uzak ağ kartı"></div>
+            </div>
+            <details class="more" id="etherMore">
+              <summary><svg class="ico"><use href="#i-chev"/></svg>Gelişmiş</summary>
+              <div class="more-body">
+                <h4 class="sub-title">Sürücüler</h4>
+                <ul class="drivers" id="etherDrivers"></ul>
+                <div id="etherStatsSec" hidden>
+                  <h4 class="sub-title">Trafik</h4>
+                  <dl class="kv tight" id="etherStats"></dl>
+                </div>
+              </div>
+            </details>
           </div>
-          <div class="p-sec">
-            <div class="p-head"><span class="label">Etkin tüneller</span><span class="tile-meta" id="tunMeta"></span></div>
-            <ul class="tunnels" id="tunnelList"></ul>
-          </div>
-        </div>
 
-        <!-- Bilgi -->
-        <div class="p-page" role="tabpanel" id="pp-info" aria-labelledby="pt-info" hidden>
-          <div class="p-sec">
-            <div class="p-head"><span class="label">Oturum</span></div>
-            <dl class="kv kv-tight" id="sessKv"></dl>
+          <!-- Cihazlar -->
+          <div class="p-page" role="tabpanel" id="pp-devices" aria-labelledby="pt-devices" hidden>
+            <div class="flow" id="devFlow" data-state="off" aria-hidden="true">
+              <svg viewBox="0 0 300 44"><circle class="f-node" cx="14" cy="22" r="5"/><circle class="f-node" cx="286" cy="22" r="5"/>
+                <path class="f-base" d="M24 22H276"/><path class="f-up" d="M24 19H276"/><path class="f-down" d="M276 25H24"/></svg>
+              <div class="flow-labels"><span>Bu bilgisayar</span><span id="devFlowR">Bağlı cihaz yok</span></div>
+            </div>
+            <div class="p-sec">
+              <div class="p-head"><span>Uzak cihazlar</span><button class="text-btn" id="devRefresh" type="button">Yenile</button></div>
+              <ul class="devices" id="devList"></ul>
+            </div>
+            <details class="more" id="devMore">
+              <summary><svg class="ico"><use href="#i-chev"/></svg>Sürücüler</summary>
+              <div class="more-body"><ul class="drivers" id="devDrivers"></ul></div>
+            </details>
           </div>
-          <div class="p-sec">
-            <div class="p-head"><span class="label">Uzak makine</span><button class="link-btn" id="invRefresh" type="button">Envanteri getir</button></div>
-            <div id="invBox"><p class="empty">Henüz getirilmedi.</p></div>
+
+          <!-- Tüneller -->
+          <div class="p-page" role="tabpanel" id="pp-tunnels" aria-labelledby="pt-tunnels" hidden>
+            <div class="p-sec">
+              <div class="p-head"><span id="tunLbl">Yeni tünel</span></div>
+              <div class="seg full" id="tunKind" role="radiogroup" aria-labelledby="tunLbl">
+                <button type="button" role="radio" data-kind="tcp" class="active" aria-checked="true">TCP</button>
+                <button type="button" role="radio" data-kind="udp">UDP</button>
+                <button type="button" role="radio" data-kind="socks">SOCKS5</button>
+              </div>
+              <form id="tunForm" class="tun-form" novalidate>
+                <label class="field"><span class="field-label">Yerel port</span><input class="input num" id="tunLocal" inputmode="numeric" placeholder="0 = otomatik" /></label>
+                <label class="field tun-remote"><span class="field-label">Uzak host</span><input class="input num" id="tunRHost" placeholder="192.168.0.10" spellcheck="false" /></label>
+                <label class="field tun-remote"><span class="field-label">Uzak port</span><input class="input num" id="tunRPort" inputmode="numeric" placeholder="502" /></label>
+                <button class="btn primary block" type="submit"><svg class="ico"><use href="#i-plus"/></svg>Tünel aç</button>
+              </form>
+            </div>
+            <div class="p-sec">
+              <div class="p-head"><span>Açık tüneller</span><span class="muted" id="tunMeta"></span></div>
+              <ul class="tunnels" id="tunnelList"></ul>
+            </div>
+          </div>
+
+          <!-- Bilgi -->
+          <div class="p-page" role="tabpanel" id="pp-info" aria-labelledby="pt-info" hidden>
+            <div class="p-sec">
+              <div class="p-head"><span>Oturum</span></div>
+              <dl class="kv tight" id="sessKv"></dl>
+              <dl class="kv tight">
+                <div><dt>Bant genişliği</dt><dd><span class="num" id="gKbps">—</span> kbps</dd></div>
+                <div><dt>Kodlama</dt><dd class="num" id="gCodec">—</dd></div>
+              </dl>
+            </div>
+            <div class="p-sec">
+              <div class="p-head"><span>Uzak makine</span><button class="text-btn" id="invRefresh" type="button">Envanteri getir</button></div>
+              <div id="invBox"><p class="empty">Henüz getirilmedi.</p></div>
+            </div>
           </div>
         </div>
       </aside>
@@ -413,19 +442,14 @@
 <!-- ===== Gelen bağlantı onayı ===== -->
 <div class="scrim" id="incoming" hidden>
   <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="inTitle" aria-describedby="inWho">
-    <div class="dialog-head">
-      <svg class="ico"><use href="#i-alert"/></svg>
-      <h2 id="inTitle">Gelen bağlantı isteği</h2>
-    </div>
-    <div class="dialog-body">
-      <dl class="kv" id="inWho"></dl>
-      <div class="tile-head sub"><span class="label">Verilecek izinler</span></div>
-      <div class="checks" id="inPerms"></div>
-      <p class="note">İzin verirseniz bağlantı süresince bu pencerenin üstünde turuncu bir uyarı bandı görünür ve oturumu oradan her an sonlandırabilirsiniz.</p>
-    </div>
+    <h2 class="dialog-title" id="inTitle">Bağlanmak isteyen var</h2>
+    <dl class="kv" id="inWho"></dl>
+    <h4 class="sub-title">Verilecek izinler</h4>
+    <div class="checks" id="inPerms"></div>
+    <p class="note">İzin verirseniz bağlantı boyunca pencerenin üstünde bir uyarı bandı durur; oturumu oradan her an sonlandırabilirsiniz.</p>
     <div class="dialog-foot">
       <button class="btn" id="rejectBtn" type="button">Reddet</button>
-      <button class="btn btn-primary" id="acceptBtn" type="button">İzin ver</button>
+      <button class="btn primary" id="acceptBtn" type="button">İzin ver</button>
     </div>
   </div>
 </div>
@@ -433,6 +457,7 @@
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script src="view.js"></script>
+<script src="motion.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

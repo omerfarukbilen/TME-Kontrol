@@ -140,6 +140,9 @@ public sealed class EtherBridgeStream : Stream
     public override void Write(byte[] buffer, int offset, int count)
         => WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
 
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+
     private async ValueTask InjectAsync(byte[] frame, CancellationToken ct)
     {
         if (frame.Length < 14) return;

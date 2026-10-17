@@ -58,11 +58,13 @@ public sealed class SerialBridgeClient : IAsyncDisposable
         return c;
     }
 
+    private int _disposed;
+
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _cts.Cancel();
         try { await _run.ConfigureAwait(false); } catch { }
         try { await _local.DisposeAsync().ConfigureAwait(false); } catch { }
-        _cts.Dispose();
     }
 }

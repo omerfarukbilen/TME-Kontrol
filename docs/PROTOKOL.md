@@ -66,8 +66,20 @@ Her kayıt: `len:u32` (ciphertext+tag uzunluğu) · `ciphertext` · `tag` (16).
 {"kind":"tcp","host":"192.168.0.10","port":102}
 {"kind":"udp","host":"192.168.0.255","port":2222}
 {"kind":"serial","port":"COM4","baud":9600,"dataBits":8,"parity":"None","stopBits":"One","handshake":"None"}
+{"kind":"ether","nicId":"\\Device\\NPF_{GUID}"}
 ```
 UDP akışı: stream içinde her datagram `len:u16` · `data` olarak çerçevelenir (iki yönde).
+
+#### Ethernet katman 2 köprüsü (`kind:"ether"`)
+Uzak bilgisayarın bir fiziksel NIC'ini yerelde sanal bir ağ kartı (TAP-Windows6, "TME Uzak Ağ") gibi gösterir.
+İzin: yalnızca karşı tarafın açık rızasıyla (`perms.ether`); izin yoksa `StreamOpenResult` ok=0 ile reddedilir.
+`nicId`: host'un döndürdüğü NIC listesindeki kimlik (Npcap aygıt adı). Wi-Fi NIC'leri köprülenemez (`bridgeable=false`).
+
+Stream içinde her Ethernet çerçevesi iki yönde `len:u16` · `frame` olarak çerçevelenir (`len` = ham L2 çerçeve uzunluğu,
+maks. 1522). Host tarafı seçilen NIC'te promiscuous yakalar + enjekte eder; controller tarafı TAP adaptörüne yazar/okur.
+Döngü önleme: enjekte edilen çerçevenin karması kısa süre tutulur, promiscuous yakalamada aynı çerçeve görülürse elenir.
+MAC öğrenme: hedefi aynı tarafta (cihaz) bilinen unicast çerçeveler köprüye verilmez; broadcast/çok noktaya yayın her
+zaman ve biriktirilmeden iletilir (ARP gecikmesi önemli). Öncelik: `StreamData` düşük kuyrukta (bkz. §4).
 
 ## 5. VideoFrame payload
 ```

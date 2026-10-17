@@ -46,7 +46,7 @@ public sealed record HostDevice
     [JsonPropertyName("pid")] public string? Pid { get; init; }
     /// <summary>Cihaz takılı/mevcut mu.</summary>
     [JsonPropertyName("present")] public bool Present { get; init; } = true;
-    /// <summary>Host'ta kullanımda mı (bu oturum dışında bir uygulama ya da başka oturum).</summary>
+    /// <summary>Host'ta başkası tarafından kullanımda mı (bu oturumun kendi bağlantısı hariç).</summary>
     [JsonPropertyName("inUse")] public bool InUse { get; init; }
     /// <summary>Bu oturum tarafından uzaktan kullanılıyor mu.</summary>
     [JsonPropertyName("attachedRemote")] public bool AttachedRemote { get; init; }

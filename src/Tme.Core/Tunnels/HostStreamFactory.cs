@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using Tme.Core.Ether;
 using Tme.Core.Net;
 using Tme.Core.Protocol;
 
@@ -14,6 +15,16 @@ public sealed class HostStreamFactory
     public Func<bool> AllowTunnel { get; init; } = () => true;
     /// <summary>Seri porta izin var mı?</summary>
     public Func<bool> AllowSerial { get; init; } = () => true;
+    /// <summary>Ethernet katman 2 köprüsüne izin var mı? (karşı tarafın açık rızası)</summary>
+    public Func<bool> AllowEther { get; init; } = () => true;
+    /// <summary>Uzak fiziksel NIC sağlayıcısı (Npcap). null ise ether istekleri reddedilir.</summary>
+    public INicProvider? NicProvider { get; init; }
+
+    // ---- Cihazlar (serial-bridge / usbip) ----
+    /// <summary>USB/IP aktarımına izin var mı? (varsayılan kapalı: açık rıza gerekir)</summary>
+    public Func<bool> AllowUsb { get; init; } = () => false;
+    /// <summary>Sanal COM köprüsü ve USB/IP akışlarını kuran işleyici (DeviceHostService.CreateStreamAsync). null → red.</summary>
+    public Func<StreamTarget, CancellationToken, Task<Stream>>? DeviceHandler { get; init; }
 
     public async Task<Stream> CreateAsync(StreamTarget target, CancellationToken ct)
     {
@@ -49,6 +60,27 @@ public sealed class HostStreamFactory
             {
                 if (!AllowSerial()) throw new UnauthorizedAccessException("Seri port izni yok.");
                 return new SerialStream(target);
+            }
+            case "ether":
+            {
+                if (!AllowEther()) throw new UnauthorizedAccessException("Ethernet köprüsü izni yok.");
+                if (NicProvider is null) throw new IOException("Npcap sürücüsü yok (uzak tarafta kurulmalı).");
+                if (string.IsNullOrEmpty(target.NicId)) throw new InvalidDataException("Köprülenecek NIC belirtilmedi.");
+                // EtherBridgeHost, NIC'te promiscuous yakalama+enjeksiyon yapan köprü stream'ini kurar.
+                var host = new EtherBridgeHost(NicProvider, target.NicId!, ct: ct);
+                return host.Stream;
+            }
+            case "serial-bridge":
+            {
+                if (!AllowSerial()) throw new Devices.DeviceException("permission-denied", "Seri port için karşı tarafın izni yok.");
+                if (DeviceHandler is null) throw new Devices.DeviceException("unsupported-host", "Uzak tarafta cihaz hizmeti yok.");
+                return await DeviceHandler(target, ct).ConfigureAwait(false);
+            }
+            case "usbip":
+            {
+                if (!AllowUsb()) throw new Devices.DeviceException("permission-denied", "USB aktarımı için karşı tarafın izni yok.");
+                if (DeviceHandler is null) throw new Devices.DeviceException("unsupported-host", "Uzak tarafta cihaz hizmeti yok.");
+                return await DeviceHandler(target, ct).ConfigureAwait(false);
             }
             default:
                 throw new NotSupportedException($"Bilinmeyen hedef türü: {target.Kind}");
