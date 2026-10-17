@@ -216,7 +216,8 @@ public sealed class LocalBridge : IAsyncDisposable
                 await Session(args).Session.SelectMonitor(args.GetProperty("index").GetInt32()).ConfigureAwait(false);
                 return new { };
             case "client.quality":
-                await Session(args).Session.SetQuality(args.GetProperty("jpeg").GetInt32(), args.GetProperty("maxFps").GetInt32(), args.GetProperty("scale").GetDouble()).ConfigureAwait(false);
+                await Session(args).Session.SetQuality(args.GetProperty("jpeg").GetInt32(), args.GetProperty("maxFps").GetInt32(), args.GetProperty("scale").GetDouble(),
+                    args.TryGetProperty("maxKbps", out var mk) && mk.ValueKind == JsonValueKind.Number ? mk.GetInt32() : null).ConfigureAwait(false);
                 return new { };
             case "client.sendText":
                 await Session(args).Session.SendText(args.GetProperty("text").GetString()!).ConfigureAwait(false);
@@ -325,15 +326,32 @@ public sealed class LocalBridge : IAsyncDisposable
         var session = entry.Session;
 
         var sendLock = new SemaphoreSlim(1, 1);
-        async void OnFrameSafe(ReadOnlyMemory<byte> payload)
+        // İkili mesaj: tür baytı (0x20 VideoFrame / 0x22 VideoH264) + payload. Sıra korunur (tek kilit).
+        async void OnFrameSafe(Tme.Core.Protocol.MsgType type, ReadOnlyMemory<byte> payload)
         {
             if (ws.State != WebSocketState.Open) return;
             await sendLock.WaitAsync().ConfigureAwait(false);
-            try { await ws.SendAsync(payload, WebSocketMessageType.Binary, true, _cts.Token).ConfigureAwait(false); }
+            try
+            {
+                await ws.SendAsync(new[] { (byte)type }, WebSocketMessageType.Binary, false, _cts.Token).ConfigureAwait(false);
+                await ws.SendAsync(payload, WebSocketMessageType.Binary, true, _cts.Token).ConfigureAwait(false);
+            }
             catch { }
             finally { sendLock.Release(); }
         }
-        session.VideoFrameReceived += OnFrameSafe;
+        // Görüntüyle ilgili control mesajları (codec bilgisi, istatistik, imleç) metin olarak aynı sokete.
+        async void OnControlSafe(JsonElement el)
+        {
+            if (ws.State != WebSocketState.Open || !el.TryGetProperty("type", out var t)) return;
+            if (t.GetString() is not ("video" or "vstats" or "cursor" or "cursorShape")) return;
+            var bytes = Encoding.UTF8.GetBytes(el.GetRawText());
+            await sendLock.WaitAsync().ConfigureAwait(false);
+            try { await ws.SendAsync(bytes, WebSocketMessageType.Text, true, _cts.Token).ConfigureAwait(false); }
+            catch { }
+            finally { sendLock.Release(); }
+        }
+        session.VideoReceived += OnFrameSafe;
+        session.ControlReceived += OnControlSafe;
         try
         {
             var buffer = new byte[16 * 1024];
@@ -346,7 +364,12 @@ public sealed class LocalBridge : IAsyncDisposable
             }
         }
         catch { }
-        finally { session.VideoFrameReceived -= OnFrameSafe; try { ws.Dispose(); } catch { } }
+        finally
+        {
+            session.VideoReceived -= OnFrameSafe;
+            session.ControlReceived -= OnControlSafe;
+            try { ws.Dispose(); } catch { }
+        }
     }
 
     private async Task HandleViewInput(ControllerSession session, string text)
@@ -362,6 +385,11 @@ public sealed class LocalBridge : IAsyncDisposable
             case "wh": await session.SendWheel((short)m.GetProperty("dx").GetInt32(), (short)m.GetProperty("dy").GetInt32()).ConfigureAwait(false); break;
             case "k": await session.SendKey(m.GetProperty("code").GetString()!, m.GetProperty("d").GetInt32() != 0).ConfigureAwait(false); break;
             case "rel": await session.ReleaseAll().ConfigureAwait(false); break;
+            case "kf": await session.RequestKeyframe().ConfigureAwait(false); break;
+            case "codec":
+                if (m.TryGetProperty("c", out var cl) && cl.ValueKind == JsonValueKind.Array)
+                    await session.SetCodecs(cl.EnumerateArray().Select(e => e.GetString() ?? "").Where(c => c.Length > 0).ToArray()).ConfigureAwait(false);
+                break;
         }
     }
 

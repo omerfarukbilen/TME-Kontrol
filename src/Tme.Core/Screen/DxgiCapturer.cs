@@ -1,7 +1,7 @@
 using SharpGen.Runtime;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
-using Vortice.Mathematics;
+using Vortice;
 
 namespace Tme.Core.Screen;
 

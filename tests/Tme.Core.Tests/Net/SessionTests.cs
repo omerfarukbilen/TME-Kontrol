@@ -6,6 +6,7 @@ using Tme.Core.Sessions;
 
 namespace Tme.Core.Tests.Net;
 
+[Collection("Ekran")] // aynı monitörde eşzamanlı Desktop Duplication alınamaz
 public class SessionTests
 {
     [Fact]

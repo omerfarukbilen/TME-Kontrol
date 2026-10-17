@@ -70,16 +70,16 @@
       </div>
 
       <div class="nav" role="list">
-        <button class="nav-item active" data-view="connect" type="button" aria-current="page">
+        <button class="nav-item active" data-view="connect" title="Bağlan (Alt+1)" type="button" aria-current="page">
           <svg class="ico"><use href="#i-connect"/></svg><span>Bağlan</span><kbd>1</kbd>
         </button>
-        <button class="nav-item" data-view="host" type="button">
+        <button class="nav-item" data-view="host" title="Bu Bilgisayar (Alt+2)" type="button">
           <svg class="ico"><use href="#i-host"/></svg><span>Bu Bilgisayar</span><kbd>2</kbd>
         </button>
-        <button class="nav-item" data-view="session" id="navSession" type="button" disabled>
+        <button class="nav-item" data-view="session" title="Oturum" id="navSession" type="button" disabled>
           <svg class="ico"><use href="#i-session"/></svg><span>Oturum</span><em class="count" id="sessCount" hidden>0</em>
         </button>
-        <button class="nav-item" data-view="settings" type="button">
+        <button class="nav-item" data-view="settings" title="Ayarlar (Alt+3)" type="button">
           <svg class="ico"><use href="#i-settings"/></svg><span>Ayarlar</span><kbd>3</kbd>
         </button>
       </div>
@@ -286,7 +286,7 @@
     <!-- KONTROLCÜ GÜVENLİK BANDI: oturum açıkken sabit, kapatılamaz -->
     <div class="band band-ctl" role="status">
       <svg class="ico"><use href="#i-cursor"/></svg>
-      <strong>Uzaktan kontrol ediliyor</strong>
+      <strong>Uzak oturum açık</strong>
       <span id="sBandWho">—</span>
       <span class="band-perms" id="sBandPerms"></span>
       <span class="band-time mono" id="sBandTime">00:00:00</span>

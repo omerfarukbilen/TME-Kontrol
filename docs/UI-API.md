@@ -130,3 +130,96 @@ fmt 3 → fillRect (BGRA)
 Canvas boyutu W×H; CSS ile sığdır (object-fit: contain). flags&2 ise tüm karolar çizildikten sonra ack gönder.
 ```
 Fare koordinatı: canvas üzerindeki konumu `0..65535` aralığına normalize et (letterbox payını hesaba kat).
+
+---
+
+## 6. v2 eklemeleri (arayüz tarafı tanımlı; backend henüz yok)
+
+Arayüz (`wwwroot/app.js`) bu komut ve olayları kullanır; mock modunda (`MockBridge`) sahte veriyle çalışır.
+Backend bunları uygulamadan önce komut "bilinmeyen komut" hatasıyla dönerse arayüz ilgili sekmede
+"Arka uç bu sürümde … desteklemiyor" der ve çökmez. Tüm komutlar oturum bazlıdır (`sessionId` zorunlu).
+
+### 6.1 İzinler (genişletildi)
+```ts
+type Perms = { view: boolean; input: boolean; tunnel: boolean; serial: boolean; ether: boolean; usb: boolean };
+```
+- `ether`: Ethernet katman 2 köprüsü. `usb`: USB/IP aktarımı. `serial`: seri port (hem eski seri tünel hem v2 sanal COM).
+- Onay penceresinde ve `defaultPerms`'te "USB ve seri" tek anahtardır: arayüz `serial` ve `usb`'yi aynı değerle gönderir.
+- `host.respond.permissions`, `host.setSettings.defaultPerms`, `Session.perms`, `HostState.sessions[].perms` bu tipi taşır.
+  Eksik alan `false` sayılır. `Session.perms`'te izin `false` ise arayüz ilgili sekmeyi (Köprü / Cihazlar / Tüneller) kapatır.
+
+### 6.2 Sürücü durumu (ortak)
+```ts
+type DriverStatus = "ok" | "missing" | "outdated" | "installing" | "error" | "unsupported";
+type Driver = {
+  id: "tap" | "npcap" | "vcom" | "usbip" | "usbip-host" | string;
+  name: string;               // "TAP-Windows6 · TME Uzak Ağ", "Npcap", "Sanal COM (com0com)", "USB/IP VHCI (usbip-win2)"
+  side: "local" | "remote";   // sürücünün gerektiği makine
+  status: DriverStatus;
+  version?: string; detail?: string;   // detail: hata/uyarı metni (Türkçe)
+  installUrl?: string;        // bilgi amaçlı; kurulum backend'in device.installDriver'ı ile başlatılır
+};
+```
+Arayüz yalnız `side:"local"` ve `missing|outdated|error` olan sürücüye "Kur/Güncelle" bağlantısı gösterir.
+`side:"remote"` eksikse "uzak tarafta kurulmalı" yazar.
+
+### 6.3 Ethernet köprüsü
+| cmd | args | result |
+|---|---|---|
+| `ether.getState` | `{sessionId}` | `EtherState` |
+| `ether.enable` | `{sessionId, remoteNicId}` | `EtherState` (genelde `state:"starting"`; tamamlanınca `ether.update`) |
+| `ether.disable` | `{sessionId}` | `EtherState` (`"stopping"` → `"off"`) |
+
+| event | data |
+|---|---|
+| `ether.update` | `EtherState` (durum değişiminde ve köprü açıkken saniyede bir istatistikle) |
+
+```ts
+type EtherState = {
+  sessionId: string;
+  state: "off" | "starting" | "on" | "stopping" | "error";
+  error?: string | null;
+  localAdapter: string;          // yerel TAP adaptörünün adı, ör. "TME Uzak Ağ"
+  remoteNicId: string | null;    // seçili / köprülenen uzak NIC
+  nics: { id: string; name: string; description: string; mac: string; ipv4: string[]; speedMbps: number; up: boolean;
+          bridgeable: boolean; reason?: string }[];   // bridgeable=false → reason gösterilir (ör. Wi-Fi)
+  drivers: Driver[];             // "tap" (local), "npcap" (remote)
+  stats: { bytesUp: number; bytesDown: number; framesUp: number; framesDown: number; macsLearned: number }; // up = yerel→uzak
+};
+```
+Arayüz: herhangi bir sürücü `ok` değilse ve köprü kapalıysa aç/kapa anahtarı devre dışıdır. Köprü açıkken NIC seçimi kilitlidir.
+
+### 6.4 USB ve seri cihazlar
+| cmd | args | result |
+|---|---|---|
+| `device.list` | `{sessionId}` | `DeviceState` |
+| `device.attach` | `{sessionId, deviceId, localPort?: string \| null}` | `Device` (`state:"attaching"`; bitince `device.update`) |
+| `device.detach` | `{sessionId, deviceId}` | `Device` (`state:"detaching"`) |
+| `device.installDriver` | `{driverId}` | `{}` — yerel sürücü kurulumunu başlatır (UAC onayı kullanıcıda); ilerleme `device.update` / `ether.update` içindeki `drivers[].status` ile (`installing` → `ok`/`error`) |
+
+| event | data |
+|---|---|
+| `device.update` | `DeviceState` (tam durum; her değişimde) |
+
+```ts
+type Device = {
+  deviceId: string;
+  kind: "serial" | "usb";
+  name: string; description?: string;     // ör. "COM3 · 1A86:7523", "busid 1-3 · 0403:6001"
+  port?: string;                          // seri: uzak COM adı
+  busId?: string; vid?: string; pid?: string;   // usb
+  state: "available" | "attaching" | "attached" | "detaching" | "busy" | "error" | "unsupported";
+  localPort: string | null;               // bağlıyken: seri → "COM12", usb → "USB port 1"
+  error?: string | null;                  // busy/error açıklaması (Türkçe)
+};
+type DeviceState = { sessionId: string; devices: Device[]; drivers: Driver[] };  // drivers: "vcom", "usbip" (local), "usbip-host" (remote)
+```
+- `device.attach.localPort`: seri için istenen sanal COM adı (`"COM10"`…`"COM29"`), `null` = backend seçer. USB için yok sayılır.
+- Seri: yerelde sanal COM çifti açılır; baud/parite/akış değişiklikleri backend tarafından karşıya iletilir (arayüz baud sormaz).
+- Sürücü yoksa (`vcom` veya `usbip`/`usbip-host` `ok` değil) arayüz o türdeki cihazlarda "sürücü yok" gösterir ve bağlamaya izin vermez.
+
+### 6.5 Mevcut olaylara ekler
+- `session.stats` verisine isteğe bağlı `codec: "H.264" | "JPEG"` ve `hw: boolean` eklenebilir; arayüz göstergede "H.264 HW/SW" yazar.
+- `RemoteScreen.onStats` sayı (`fps`) **veya** `{fps, rttMs, kbps, codec, hw, frameMs}` nesnesi çağırabilir; ikisi de kabul edilir ve `session.stats` ile birleştirilir.
+- `inventory` olayı (mevcut, `ControllerManager.InventoryReceived`) aktif oturuma yazılır; veri `Inventory` tipidir.
+- `history.list` / `history.remove` uygulanmamışsa arayüz `localStorage` (`tme-history`) ile çalışır.

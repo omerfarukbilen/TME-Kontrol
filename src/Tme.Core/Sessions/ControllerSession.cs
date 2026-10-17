@@ -16,8 +16,13 @@ public sealed class ControllerSession : IAsyncDisposable
     public string Via { get; }
     public TunnelManager Tunnels { get; }
 
-    /// <summary>Ham VideoFrame payload'ı (docs/PROTOKOL.md §5) — /view soketine aynen iletilir.</summary>
+    /// <summary>Ham VideoFrame payload'ı (docs/PROTOKOL.md §5, JPEG karo).</summary>
     public event Action<ReadOnlyMemory<byte>>? VideoFrameReceived;
+    /// <summary>Her video mesajı (VideoFrame veya VideoH264) türüyle; /view soketine tür baytıyla iletilir.</summary>
+    public event Action<MsgType, ReadOnlyMemory<byte>>? VideoReceived;
+
+    /// <summary>Controller'ın çözebildiği codec'ler (hello'da bildirilir). Tme.App: ["h264","jpeg"].</summary>
+    public static readonly string[] DefaultCodecs = ["h264", "jpeg"];
     public event Action<JsonElement>? ControlReceived;
     public event Action<string>? Closed;
 
@@ -28,16 +33,23 @@ public sealed class ControllerSession : IAsyncDisposable
         Tunnels = new TunnelManager(_mux);
     }
 
-    public void Start(string displayName)
+    /// <param name="codecs">null ise hello codec listesi içermez (host v1 gibi JPEG karo yollar).</param>
+    public void Start(string displayName, IReadOnlyList<string>? codecs = null)
     {
         _mux.MessageReceived += (type, payload) =>
         {
-            if (type == MsgType.VideoFrame) VideoFrameReceived?.Invoke(payload);
+            if (type is not (MsgType.VideoFrame or MsgType.VideoH264)) return;
+            // Mux alım tamponu havuza döner; olay işleyicileri (async WebSocket gönderimi) için kopyala.
+            var copy = payload.ToArray();
+            if (type == MsgType.VideoFrame) VideoFrameReceived?.Invoke(copy);
+            VideoReceived?.Invoke(type, copy);
         };
         _mux.ControlReceived += el => ControlReceived?.Invoke(el);
         _mux.Closed += ex => Closed?.Invoke(ex?.Message ?? "kapandı");
         _mux.Start();
-        _ = _mux.SendControlAsync(new { type = "hello", name = displayName, app = "TME-Kontrol/1.0" });
+        _ = codecs is null
+            ? _mux.SendControlAsync(new { type = "hello", name = displayName, app = "TME-Kontrol/1.0" })
+            : _mux.SendControlAsync(new { type = "hello", name = displayName, app = "TME-Kontrol/1.0", codecs });
     }
 
     // ---- UI → host ----
@@ -51,7 +63,11 @@ public sealed class ControllerSession : IAsyncDisposable
     }
 
     public ValueTask SelectMonitor(int index) => _mux.SendControlAsync(new { type = "selectMonitor", index });
-    public ValueTask SetQuality(int jpeg, int maxFps, double scale) => _mux.SendControlAsync(new { type = "quality", jpeg, maxFps, scale });
+    public ValueTask SetQuality(int jpeg, int maxFps, double scale, int? maxKbps = null) => maxKbps is null
+        ? _mux.SendControlAsync(new { type = "quality", jpeg, maxFps, scale })
+        : _mux.SendControlAsync(new { type = "quality", jpeg, maxFps, scale, maxKbps });
+    /// <summary>Çözücü değişti/başarısız: host'tan bu listeye göre codec seçmesini iste.</summary>
+    public ValueTask SetCodecs(IReadOnlyList<string> codecs) => _mux.SendControlAsync(new { type = "codec", codecs });
     public ValueTask RequestKeyframe() => _mux.SendControlAsync(new { type = "keyframe" });
     public ValueTask RequestInventory() => _mux.SendControlAsync(new { type = "inventory" });
     public ValueTask SendClipboard(string text) => _mux.SendControlAsync(new { type = "clipboard", text });

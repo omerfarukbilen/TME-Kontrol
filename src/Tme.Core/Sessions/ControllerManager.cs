@@ -89,7 +89,7 @@ public sealed class ControllerManager : IAsyncDisposable
             _sessions.TryRemove(session.SessionId, out _);
             SessionClosed?.Invoke(session.SessionId, reason);
         };
-        session.Start(DisplayName);
+        session.Start(DisplayName, ControllerSession.DefaultCodecs);
 
         // tempId kapandı; gerçek session.state yayınla
         EmitEntry(entry, session.SessionId);

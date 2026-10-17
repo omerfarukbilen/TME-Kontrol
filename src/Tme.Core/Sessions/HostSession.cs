@@ -80,6 +80,11 @@ public sealed class HostSession : IAsyncDisposable
         {
             case "hello":
                 RemoteName = msg.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                // codec pazarlığı: liste yoksa v1 controller → yalnız JPEG karo
+                _streamer.SetCodecs(ReadCodecs(msg) ?? ["jpeg"]);
+                break;
+            case "codec":
+                if (ReadCodecs(msg) is { } codecs) _streamer.SetCodecs(codecs);
                 break;
             case "selectMonitor":
                 if (_perms.View && msg.TryGetProperty("index", out var i))
@@ -94,7 +99,8 @@ public sealed class HostSession : IAsyncDisposable
                 _streamer.SetQuality(
                     msg.TryGetProperty("jpeg", out var q) ? q.GetInt32() : 70,
                     msg.TryGetProperty("maxFps", out var f) ? f.GetInt32() : 30,
-                    msg.TryGetProperty("scale", out var s) ? s.GetDouble() : 1.0);
+                    msg.TryGetProperty("scale", out var s) ? s.GetDouble() : 1.0,
+                    msg.TryGetProperty("maxKbps", out var kb) && kb.ValueKind == JsonValueKind.Number ? kb.GetInt32() : null);
                 break;
             case "keyframe":
                 _streamer.ForceKeyframe();
@@ -109,6 +115,13 @@ public sealed class HostSession : IAsyncDisposable
                 Closed?.Invoke(this, "karşı taraf ayrıldı");
                 break;
         }
+    }
+
+    private static string[]? ReadCodecs(JsonElement msg)
+    {
+        if (!msg.TryGetProperty("codecs", out var c) || c.ValueKind != JsonValueKind.Array) return null;
+        var list = c.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToArray();
+        return list.Length > 0 ? list : null;
     }
 
     private async Task SendInventory()
