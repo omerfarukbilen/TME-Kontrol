@@ -31,7 +31,7 @@ public sealed class HostListener : IAsyncDisposable
             _listener = null;
             throw new IOException($"{port} portu başka bir uygulama tarafından kullanılıyor.");
         }
-        Port = port;
+        Port = ((System.Net.IPEndPoint)_listener.LocalEndpoint).Port;
         _cts = new CancellationTokenSource();
         _acceptLoop = Task.Run(() => AcceptLoop(_cts.Token));
     }
@@ -52,11 +52,12 @@ public sealed class HostListener : IAsyncDisposable
             var handler = ConnectionAccepted;
             if (handler is null) { client.Dispose(); continue; }
 
+            // Soketin ömrü oturum ömrüne eşittir: akışı sahiplenen NetworkStream'e devret.
+            var stream = new NetworkStream(client.Client, ownsSocket: true);
             _ = Task.Run(async () =>
             {
-                try { await handler(new RemoteEndpointStream(client.GetStream(), remote), remote).ConfigureAwait(false); }
+                try { await handler(new RemoteEndpointStream(stream, remote), remote).ConfigureAwait(false); }
                 catch { }
-                finally { client.Dispose(); }
             }, ct);
         }
     }
@@ -96,7 +97,7 @@ public static class DirectConnector
         }
         client.Client.TryNoDelay();
         string remote = client.Client.RemoteEndPoint?.ToString() ?? target;
-        return new RemoteEndpointStream(client.GetStream(), remote);
+        return new RemoteEndpointStream(new NetworkStream(client.Client, ownsSocket: true), remote);
     }
 
     public static (string Host, int Port) ParseTarget(string target)

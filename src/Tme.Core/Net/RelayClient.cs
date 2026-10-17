@@ -189,10 +189,10 @@ public sealed class RelayHostClient : IAsyncDisposable
 
             var handler = IncomingConnection;
             if (handler is null) { data.Dispose(); return; }
-            var owned = data;
+            // Soket ömrü oturum ömrüne eşit: sahipliği oturuma devret, burada dispose etme.
+            var owned = new NetworkStream(data.Client, ownsSocket: true);
             data = null;
-            try { await handler(new RemoteEndpointStream(owned.GetStream(), $"relay/{token[..Math.Min(8, token.Length)]}"), "relay").ConfigureAwait(false); }
-            finally { owned.Dispose(); }
+            await handler(new RemoteEndpointStream(owned, $"relay/{token[..Math.Min(8, token.Length)]}"), "relay").ConfigureAwait(false);
         }
         catch { data?.Dispose(); }
     }
