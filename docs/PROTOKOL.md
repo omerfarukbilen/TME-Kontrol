@@ -1,0 +1,109 @@
+# TME Kontrol Tel Protokolü v1
+
+Tüm çok baytlı tamsayılar **little-endian**. Sabitler `src/Tme.Core/Protocol/Wire.cs` içinde.
+
+## 1. Relay ön-anlaşması (yalnızca relay modunda)
+Relay TCP portu varsayılan `47900`. Bağlanan taraf önce tek satır UTF-8 JSON + `\n` gönderir; relay tek satır JSON + `\n` ile yanıt verir.
+
+| Rol | İstek | Yanıt |
+|---|---|---|
+| Host kontrol bağlantısı | `{"op":"register","id":"123456789","v":1}` | `{"ok":true}` veya `{"ok":false,"err":"id_in_use"}` |
+| Controller | `{"op":"connect","id":"123456789","v":1}` | Host hazır olunca `{"ok":true}` sonra **ham bayt köprüsü**; yoksa `{"ok":false,"err":"offline"}` |
+| Relay → Host (kontrol hattında) | `{"op":"incoming","token":"<32 hex>"}` | — |
+| Host veri bağlantısı (yeni TCP) | `{"op":"accept","token":"<32 hex>","v":1}` | `{"ok":true}` sonra ham bayt köprüsü |
+| Keepalive (iki yön, kontrol hattı) | `{"op":"ping"}` | `{"op":"pong"}` |
+
+Controller `ok` aldıktan sonra Bölüm 2 el sıkışması uçtan uca başlar (relay içeriği okuyamaz). Bekleyen bağlantı 15 sn içinde host tarafından kabul edilmezse controller'a `{"ok":false,"err":"timeout"}`.
+
+## 2. Güvenli el sıkışma
+Kısaltmalar: `C` controller (istemci), `H` host (sunucu).
+
+1. **C → H** `ClientHello`: `"TMEK"` (4) · `version:u16=1` · `flags:u8=0` · `clientPub` (65, P-256 sıkıştırılmamış `0x04||X||Y`) · `clientNonce` (32) ⇒ **4+2+1+65+32 = 104 bayt**.
+2. **H → C** `ServerHello`: `"TMEH"` (4) · `version:u16` · `serverPub` (65) · `serverNonce` (32) · `salt` (16) · `iterations:u32` (PBKDF2 tur sayısı, varsayılan 100000) · `hostId` (9 ASCII rakam) ⇒ **4+2+65+32+16+4+9 = 132 bayt**.
+3. Her iki taraf:
+   - `shared = ECDH(priv, peerPub)` (32 bayt X koordinatı)
+   - `pw = PBKDF2-SHA256(UTF8(password), salt, iterations, 32)`
+   - `transcript = SHA256(ClientHello || ServerHello)`
+   - `okm = HKDF-SHA256(ikm = shared || pw, salt = clientNonce || serverNonce, info = "TME-K v1" || transcript, L = 96)`
+   - `kC2S = okm[0..32]`, `kS2C = okm[32..64]`, `kConfirm = okm[64..96]`
+4. **C → H** `ClientConfirm` (32): `HMAC-SHA256(kConfirm, "C" || transcript)`
+5. H doğrular. Hatalıysa **H → C** `AuthResult` = `0x00` + `reason:u8` (1=parola, 2=reddedildi, 3=kilitli, 4=meşgul) ve bağlantıyı kapatır.
+   Doğruysa (ve gerekiyorsa kullanıcı onayından sonra) **H → C** `AuthResult` = `0x01` + `HMAC-SHA256(kConfirm, "H" || transcript)` (32) ⇒ 33 bayt.
+6. C sunucu HMAC'ini doğrular. Bundan sonra tüm trafik şifreli kayıtlardır.
+
+> Not: Onay bekleme sırasında H, `AuthResult` göndermeden önce `0x02` (pending, 1 bayt) gönderebilir; C bunu "karşı taraf onay bekliyor" olarak gösterir ve beklemeye devam eder (maks. 60 sn).
+
+## 3. Şifreli kayıt katmanı
+Her kayıt: `len:u32` (ciphertext+tag uzunluğu) · `ciphertext` · `tag` (16).
+- AES-256-GCM, gönderen yönün anahtarı (`kC2S` veya `kS2C`).
+- Nonce (12): `0x00000000` (4) · `counter:u64` — her yönde 0'dan başlar, her kayıtta +1. Alıcı beklediği sayacı kullanır (yeniden oynatma koruması).
+- Maks. düz metin boyutu: 1 MiB + 16. Daha büyük video kareleri birden çok karo mesajına bölünür (aşağıda).
+
+## 4. Mux mesajı (düz metin kaydın içeriği)
+`type:u8` · `channel:u32` · `payload` (kalan bayt)
+
+| Tip | Ad | Kanal | Payload | Öncelik |
+|---|---|---|---|---|
+| 0x10 | Control | 0 | UTF-8 JSON (`{"type":"..."}`) | Yüksek |
+| 0x20 | VideoFrame | 0 | Bkz. §5 | Normal |
+| 0x21 | VideoAck | 0 | `frameNo:u32` | Yüksek |
+| 0x30 | Input | 0 | Bkz. §6 | Yüksek |
+| 0x40 | StreamOpen | streamId | UTF-8 JSON `StreamTarget` | Yüksek |
+| 0x41 | StreamOpenResult | streamId | `ok:u8` · UTF-8 hata mesajı (ok=0 ise) | Yüksek |
+| 0x42 | StreamData | streamId | ham bayt (maks. 32 KiB) | Düşük |
+| 0x43 | StreamClose | streamId | `reason:u8` (0=normal,1=hata) | Yüksek |
+| 0x44 | StreamCredit | streamId | `bytes:u32` (alıcının işlediği bayt) | Yüksek |
+| 0x50 | Ping | 0 | `ticks:i64` | Yüksek |
+| 0x51 | Pong | 0 | `ticks:i64` (aynen geri) | Yüksek |
+
+**StreamId:** Açan taraf belirler. Controller tek sayılar (1,3,5…), host çift sayılar (2,4…).
+**Akış kontrolü:** Her stream için başlangıç penceresi 256 KiB. Gönderen, alınan kredi kadar ek veri gönderebilir. Alıcı uygulama veriyi okudukça (≥ 64 KiB biriktiğinde) `StreamCredit` yollar.
+**Öncelik:** Gönderici kuyruğu Yüksek > Normal > Düşük sırasıyla boşaltır; ancak Düşük kuyruk aç kalmasın diye her 8 yüksek/normal mesajda bir düşük mesaj gönderilir.
+
+### StreamTarget JSON
+```json
+{"kind":"tcp","host":"192.168.0.10","port":102}
+{"kind":"udp","host":"192.168.0.255","port":2222}
+{"kind":"serial","port":"COM4","baud":9600,"dataBits":8,"parity":"None","stopBits":"One","handshake":"None"}
+```
+UDP akışı: stream içinde her datagram `len:u16` · `data` olarak çerçevelenir (iki yönde).
+
+## 5. VideoFrame payload
+```
+frameNo:u32 · screenW:u16 · screenH:u16 · flags:u8 · tileCount:u16 ·
+  tileCount × { x:u16 · y:u16 · w:u16 · h:u16 · fmt:u8 · len:u32 · data[len] }
+```
+- `flags` bit0 = keyframe (tüm ekran), bit1 = bu karenin son parçası (bir kare birden çok VideoFrame mesajına bölünebilir; hepsi aynı `frameNo`).
+- `fmt`: 1 = JPEG, 2 = PNG, 3 = düz renk (`data` = 4 bayt BGRA).
+- Controller her **son parçayı** işledikten sonra `VideoAck(frameNo)` yollar. Host en fazla **2** onaylanmamış kare tutar → doğal adaptif FPS.
+- İmleç host tarafında kareye çizilir; ayrıca Control `{"type":"cursor","x":..,"y":..}` (monitör pikseli) gönderilebilir.
+
+## 6. Input payload
+`kind:u8` + alanlar:
+| kind | Ad | Alanlar |
+|---|---|---|
+| 1 | MouseMove | `x:u16 · y:u16` (0–65535, seçili monitöre göre normalize) |
+| 2 | MouseButton | `button:u8` (0 sol,1 orta,2 sağ,3 X1,4 X2) · `down:u8` |
+| 3 | Wheel | `dx:i16 · dy:i16` (WHEEL_DELTA=120 birimleri) |
+| 4 | Key | `scan:u16` (bit 0x100 = extended/E0) · `down:u8` |
+| 5 | Text | UTF-8 metin (unicode karakter enjeksiyonu) |
+| 6 | SecureAttention | — (Ctrl+Alt+Del; servis olmadan mümkünse) |
+| 7 | ReleaseAll | — (tüm basılı tuş/butonları bırak) |
+
+## 7. Control JSON mesajları
+Controller → Host:
+- `{"type":"hello","name":"PC-ADI","app":"TME-Kontrol/1.0"}`
+- `{"type":"selectMonitor","index":0}`
+- `{"type":"quality","jpeg":70,"maxFps":30,"scale":1.0}` (scale: 0.25–1.0)
+- `{"type":"keyframe"}`
+- `{"type":"inventory"}` → host `{"type":"inventory","data":{...}}` (bkz. UI-API)
+- `{"type":"clipboard","text":"..."}`
+- `{"type":"bye"}`
+
+Host → Controller:
+- `{"type":"welcome","name":"HOST-PC","os":"Windows 11 ...","permissions":{"view":true,"input":true,"tunnel":true,"serial":true},"monitors":[{"index":0,"name":"\\\\.\\DISPLAY1","x":0,"y":0,"w":1920,"h":1080,"primary":true}]}`
+- `{"type":"monitors","monitors":[...]}` (değişince)
+- `{"type":"inventory","data":{...}}`
+- `{"type":"clipboard","text":"..."}`
+- `{"type":"permissions",...}`
+- `{"type":"bye","reason":"..."}`
