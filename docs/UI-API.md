@@ -110,11 +110,15 @@ type AppSettings = { relayAddress: string; theme: "system"|"light"|"dark"; displ
 ```
 
 ## 5. Görüntüleme WebSocket'i: `ws://127.0.0.1:<port>/view?token=<token>&session=<sessionId>`
-- backend → UI **binary**: Tel protokolü §5 `VideoFrame` payload'ı **aynen** (değiştirilmeden).
-- backend → UI text: `{"t":"cursor","x":..,"y":..}` (isteğe bağlı)
+- backend → UI **binary**: 1 bayt mesaj türü + tel payload'ı aynen: `0x20` + `VideoFrame` (§5, JPEG karo) veya
+  `0x22` + `VideoH264` (§5b, Annex B H.264).
+- backend → UI text: host'tan gelen görüntü control mesajları aynen (PROTOKOL §7): `video`, `vstats`,
+  `cursor`, `cursorShape`.
 - UI → backend text (JSON), düşük gecikme için kısa alanlar:
-  - `{"t":"ack","f":frameNo}` — son parçalı kare çizildiğinde
-  - `{"t":"mm","x":0-65535,"y":0-65535}`
+  - `{"t":"ack","f":frameNo}` — JPEG: son parça çizildiğinde; H.264: VideoDecoder karesi çizildiğinde
+  - `{"t":"kf"}` — anahtar kare iste (soket açılınca, çözücü hatasında)
+  - `{"t":"codec","c":["jpeg"]}` — çözülebilen codec listesi (WebCodecs yok/sürekli hata → JPEG'e düş)
+  - `{"t":"mm","x":0-65535,"y":0-65535}` — rAF başına en fazla bir tane (birleştirilmiş)
   - `{"t":"mb","b":0..4,"d":1|0}`
   - `{"t":"wh","dx":0,"dy":-120}`
   - `{"t":"k","code":"KeyA","d":1|0}` (KeyboardEvent.code; backend scan code'a çevirir)
@@ -130,6 +134,21 @@ fmt 3 → fillRect (BGRA)
 Canvas boyutu W×H; CSS ile sığdır (object-fit: contain). flags&2 ise tüm karolar çizildikten sonra ack gönder.
 ```
 Fare koordinatı: canvas üzerindeki konumu `0..65535` aralığına normalize et (letterbox payını hesaba kat).
+
+### H.264 çözme (JS, view.js)
+`VideoDecoder` (`optimizeForLatency`, `hardwareAcceleration: "prefer-hardware"`, hata olursa `"no-preference"`).
+`description` verilmez → Annex B. Codec dizgesi anahtar karedeki SPS'ten: `avc1.PPCCLL`. Parçalı kareler
+(`flags` bit1 son parça) birleştirilir; anahtar kare gelene kadar delta kareler atılır. `timestamp = frameNo`,
+çıktı karesi çizilince `ack`. 10 sn'de 3 çözücü hatası → `{"t":"codec","c":["jpeg"]}`.
+
+### İmleç
+Kareye çizilmez. `cursorShape` (PNG, sıcak nokta) gelince kanvasın CSS `cursor`'ı bu şekle ayarlanır (yerel
+imleç gecikmesiz uzak şekli taşır); `cursor` konumu ayrı `#cursorLayer` kanvasında çizilir — fare kanvas
+üstündeyken ve uzak konum son gönderilen konumla aynıysa çizilmez (çift imleç olmaz).
+
+### İstatistik (`RemoteScreen.onStats`, saniyede bir)
+`{fps, kbps, rttMs, codec: "H.264"|"JPEG", hw, encoder, capture: "dxgi"|"gdi"}` — `rttMs` host'un ölçtüğü
+kare→onay süresi (ağ + çözme).
 
 ---
 

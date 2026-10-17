@@ -54,6 +54,13 @@ Kullanım bağlamı MEŞRU: karşı bilgisayardan onay alınır ve kontrol sıra
 6. İmza/ikon: app.manifest asInvoker; istenirse uygulama ikonu eklenebilir.
 
 ### Önemli kararlar / tuzaklar
+- Hızlı ekran (v2 Alt proje 1): `Screen/DxgiCapturer` + `Encoding/` (ad alanı `Tme.Core.Codecs` — `Tme.Core.Encoding`
+  olsaydı `System.Text.Encoding` kullanan dosyalar kırılırdı) + `Sessions/RateController`. Vortice 3.8.3 (D3D11/DXGI/MF);
+  ICodecAPI Vortice'te yok → `CodecApi.cs` ham vtable.
+- Aynı monitörde eşzamanlı ikinci Desktop Duplication alınamaz → ikinci oturum GDI'ya düşer (2 sn'de bir DXGI'yi
+  yeniden dener). Ekran testleri bu yüzden `[Collection("Ekran")]` ile sıralı.
+- Senkron yazılım H.264 MFT, BEGIN_STREAMING/START_OF_STREAM mesajlarına E_FAIL verebilir → yok sayılır.
+- Mux alım tamponu havuza döner: video olay işleyicileri payload'ı kopyalamalı (ControllerSession kopyalıyor).
 - Soket ömrü = oturum ömrü: HostListener ve RelayHostClient ham akışı `new NetworkStream(sock, ownsSocket:true)`
   ile devrediyor; handler dönünce dispose ETME (bu bug'ı çözdük, testler bunu yakaladı).
 - Protokol byte-tam: PROTOKOL.md'ye sadık kal. Mux stream id: controller tek, host çift.

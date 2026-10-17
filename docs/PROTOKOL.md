@@ -47,6 +47,7 @@ Her kayıt: `len:u32` (ciphertext+tag uzunluğu) · `ciphertext` · `tag` (16).
 | 0x10 | Control | 0 | UTF-8 JSON (`{"type":"..."}`) | Yüksek |
 | 0x20 | VideoFrame | 0 | Bkz. §5 | Normal |
 | 0x21 | VideoAck | 0 | `frameNo:u32` | Yüksek |
+| 0x22 | VideoH264 | 0 | Bkz. §5b | Normal |
 | 0x30 | Input | 0 | Bkz. §6 | Yüksek |
 | 0x40 | StreamOpen | streamId | UTF-8 JSON `StreamTarget` | Yüksek |
 | 0x41 | StreamOpenResult | streamId | `ok:u8` · UTF-8 hata mesajı (ok=0 ise) | Yüksek |
@@ -76,7 +77,21 @@ frameNo:u32 · screenW:u16 · screenH:u16 · flags:u8 · tileCount:u16 ·
 - `flags` bit0 = keyframe (tüm ekran), bit1 = bu karenin son parçası (bir kare birden çok VideoFrame mesajına bölünebilir; hepsi aynı `frameNo`).
 - `fmt`: 1 = JPEG, 2 = PNG, 3 = düz renk (`data` = 4 bayt BGRA).
 - Controller her **son parçayı** işledikten sonra `VideoAck(frameNo)` yollar. Host en fazla **2** onaylanmamış kare tutar → doğal adaptif FPS.
-- İmleç host tarafında kareye çizilir; ayrıca Control `{"type":"cursor","x":..,"y":..}` (monitör pikseli) gönderilebilir.
+- İmleç kareye **çizilmez**; Control `cursor` / `cursorShape` ile ayrı gider (§7).
+
+## 5b. VideoH264 payload
+```
+frameNo:u32 · w:u16 · h:u16 · flags:u8 · data (H.264 Annex B, başlangıç kodlu)
+```
+- `flags` bit0 = IDR (anahtar kare), bit1 = son parça. ~900 KiB'tan büyük kareler aynı `frameNo` ile parçalanır.
+- IDR karede SPS + PPS her zaman başta bulunur (kodlayıcı vermezse host önbellektekini ekler).
+- Kodlayıcı: Media Foundation H.264 — önce donanım MFT (NVENC/QSV/AMF, D3D11), olmazsa yazılım MFT. Main profil,
+  B-kare yok, düşük gecikme modu, CBR. Yalnızca ekran değiştiğinde kare üretilir (DXGI kirli bölge).
+- Onay `VideoAck(frameNo)` — controller kareyi **çözüp çizdikten** sonra. Uçuştaki kare sınırı FPS'e göre 2–10
+  (~150 ms); 1 sn'de onaylanmayan kare kayıp sayılır (akış kilitlenmez).
+- Host uyarlaması (AIMD, 500 ms'de bir): onay RTT'si taban + max(40 ms, %50) üstündeyse ya da gönderim kuyruğu
+  ~200 ms'lik veriyi aşarsa önce bit hızı (×0,75, taban 1 Mbps), sonra FPS (taban 10), en son ölçek (taban 0,5)
+  düşer; sağlıklıyken ters sırayla toparlanır (üst sınırlar `quality` mesajından).
 
 ## 6. Input payload
 `kind:u8` + alanlar:
@@ -92,10 +107,13 @@ frameNo:u32 · screenW:u16 · screenH:u16 · flags:u8 · tileCount:u16 ·
 
 ## 7. Control JSON mesajları
 Controller → Host:
-- `{"type":"hello","name":"PC-ADI","app":"TME-Kontrol/1.0"}`
+- `{"type":"hello","name":"PC-ADI","app":"TME-Kontrol/1.0","codecs":["h264","jpeg"]}` — `codecs` çözülebilen
+  codec'ler (tercih sırası). Yoksa (v1 controller) host yalnız JPEG karo (`VideoFrame`) yollar.
+- `{"type":"codec","codecs":["jpeg"]}` — codec listesini oturum içinde değiştirir (ör. çözücü başarısız).
 - `{"type":"selectMonitor","index":0}`
-- `{"type":"quality","jpeg":70,"maxFps":30,"scale":1.0}` (scale: 0.25–1.0)
-- `{"type":"keyframe"}`
+- `{"type":"quality","jpeg":70,"maxFps":30,"scale":1.0,"maxKbps":8000}` (scale: 0.25–1.0; `maxKbps` isteğe bağlı,
+  1000–20000, varsayılan 10000 — H.264 uyarlamasının üst sınırları; `jpeg` yalnız JPEG karoda)
+- `{"type":"keyframe"}` — JPEG: tam kare; H.264: IDR
 - `{"type":"inventory"}` → host `{"type":"inventory","data":{...}}` (bkz. UI-API)
 - `{"type":"clipboard","text":"..."}`
 - `{"type":"bye"}`
@@ -106,4 +124,10 @@ Host → Controller:
 - `{"type":"inventory","data":{...}}`
 - `{"type":"clipboard","text":"..."}`
 - `{"type":"permissions",...}`
+- `{"type":"video","codec":"h264"|"jpeg","hw":true,"encoder":"NVIDIA H.264 Encoder MFT","capture":"dxgi"|"gdi","captureError":null,"adapter":"...","srcW":1920,"srcH":1080,"w":1920,"h":1080}`
+  — codec/kodlayıcı/yakalayıcı değişince. `w,h` kodlanan boyut; `srcW,srcH` monitör pikseli.
+- `{"type":"vstats","rtt":18,"kbps":4200,"fps":58,"targetKbps":8000,"targetFps":60,"scale":1.0}` — saniyede bir.
+- `{"type":"cursor","x":812,"y":440,"v":true}` — imleç konumu (monitör pikseli, monitöre göre), değişince (≤125/sn).
+- `{"type":"cursorShape","id":3,"hx":0,"hy":0,"w":32,"h":32,"png":"<base64>"}` — şekil değişince; PNG RGBA,
+  `hx,hy` sıcak nokta. Ters çeviren (XOR) imleç pikselleri siyah + beyaz kenarla gelir.
 - `{"type":"bye","reason":"..."}`
