@@ -28,11 +28,13 @@
       this.ws.onclose = () => setTimeout(() => this._open(), 1500);
     }
     send(cmd, args) {
+      // client.connect karşı tarafın onayını bekler: host 60 sn, backend el sıkışması 75 sn sınırlı.
+      const timeoutMs = cmd === "client.connect" ? 90000 : 20000;
       return new Promise((resolve, reject) => {
         if (!this.ws || this.ws.readyState !== 1) { reject(new Error("köprü bağlı değil")); return; }
         const id = this.seq++; this.pending.set(id, { resolve, reject });
         this.ws.send(JSON.stringify({ id, cmd, args: args || {} }));
-        setTimeout(() => { if (this.pending.has(id)) { this.pending.delete(id); reject(new Error("zaman aşımı")); } }, 20000);
+        setTimeout(() => { if (this.pending.has(id)) { this.pending.delete(id); reject(new Error("zaman aşımı")); } }, timeoutMs);
       });
     }
     on(ev, cb) { (this.handlers[ev] = this.handlers[ev] || []).push(cb); }

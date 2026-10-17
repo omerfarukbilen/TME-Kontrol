@@ -19,7 +19,22 @@ public sealed class LocalBridge : IAsyncDisposable
 
     private readonly HttpListener _http = new();
     private readonly string _wwwroot;
-    private readonly ConcurrentDictionary<Guid, WebSocket> _clients = new();
+    private readonly ConcurrentDictionary<Guid, UiClient> _clients = new();
+
+    /// <summary>Kontrol soketi + gönderim kilidi: WebSocket aynı anda tek SendAsync kabul eder
+    /// (komut yanıtları ve yayınlar farklı görevlerden gelir).</summary>
+    private sealed class UiClient(WebSocket ws)
+    {
+        public WebSocket Ws { get; } = ws;
+        private readonly SemaphoreSlim _sendLock = new(1, 1);
+
+        public async Task SendAsync(byte[] bytes)
+        {
+            await _sendLock.WaitAsync().ConfigureAwait(false);
+            try { await Ws.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None).ConfigureAwait(false); }
+            finally { _sendLock.Release(); }
+        }
+    }
     private readonly CancellationTokenSource _cts = new();
 
     private readonly AppConfig _config;
@@ -48,7 +63,7 @@ public sealed class LocalBridge : IAsyncDisposable
         _http.Start();
         _ = AcceptLoop();
 
-        _host.IncomingRequestRaised += req => { DiagLog($"incoming {req.RequestId}"); Broadcast(new { @event = "host.incoming", data = new { requestId = req.RequestId, remoteName = req.RemoteAddress, remoteAddress = req.RemoteAddress, via = req.Via, permissions = _host.Settings.DefaultPerms } }); };
+        _host.IncomingRequestRaised += req => Broadcast(new { @event = "host.incoming", data = new { requestId = req.RequestId, remoteName = req.RemoteAddress, remoteAddress = req.RemoteAddress, via = req.Via, permissions = _host.Settings.DefaultPerms } });
         _host.StateChanged += () => Broadcast(new { @event = "host.state", data = BuildHostState() });
         _host.SessionStarted += _ => Broadcast(new { @event = "host.state", data = BuildHostState() });
         _host.SessionClosed += (_, _) => Broadcast(new { @event = "host.state", data = BuildHostState() });
@@ -140,10 +155,11 @@ public sealed class LocalBridge : IAsyncDisposable
     private async Task HandleControlSocket(WebSocket ws)
     {
         var id = Guid.NewGuid();
-        _clients[id] = ws;
+        var client = new UiClient(ws);
+        _clients[id] = client;
         try
         {
-            await SendJson(ws, new { @event = "host.state", data = BuildHostState() }).ConfigureAwait(false);
+            await SendJson(client, new { @event = "host.state", data = BuildHostState() }).ConfigureAwait(false);
             var buffer = new byte[64 * 1024];
             var sb = new StringBuilder();
             while (ws.State == WebSocketState.Open && !_cts.IsCancellationRequested)
@@ -153,34 +169,34 @@ public sealed class LocalBridge : IAsyncDisposable
                 sb.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
                 if (!result.EndOfMessage) continue;
                 var text = sb.ToString(); sb.Clear();
-                await DispatchCommand(ws, text).ConfigureAwait(false);
+                // Beklenmez: client.connect onay beklerken aynı soketten gelen host.respond
+                // (kendi kimliğine bağlanma) işlenebilmeli; yanıtlar id ile eşleşir.
+                _ = DispatchCommand(client, text);
             }
         }
         catch { }
         finally { _clients.TryRemove(id, out _); try { ws.Dispose(); } catch { } }
     }
 
-    private async Task DispatchCommand(WebSocket ws, string text)
+    private async Task DispatchCommand(UiClient client, string text)
     {
         JsonElement root;
         try { root = JsonSerializer.Deserialize<JsonElement>(text); } catch { return; }
         int reqId = root.TryGetProperty("id", out var idEl) ? idEl.GetInt32() : 0;
         string cmd = root.TryGetProperty("cmd", out var c) ? c.GetString() ?? "" : "";
         var args = root.TryGetProperty("args", out var a) ? a : default;
-        DiagLog($"cmd-begin {reqId} {cmd}");
         try
         {
             var result = await RunCommand(cmd, args).ConfigureAwait(false);
-            DiagLog($"cmd-end {reqId} {cmd} ok");
-            await SendJson(ws, new { id = reqId, ok = true, result }).ConfigureAwait(false);
+            await SendJson(client, new { id = reqId, ok = true, result }).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            await SendJson(ws, new { id = reqId, ok = false, error = ex.Message }).ConfigureAwait(false);
+            try { await SendJson(client, new { id = reqId, ok = false, error = ex.Message }).ConfigureAwait(false); }
+            catch { } // soket kapanmış olabilir
         }
     }
 
-    internal static void DiagLog(string m) { try { File.AppendAllText(@"D:\ClaudeTmp	me-diag.log", $"{DateTime.Now:HH:mm:ss.fff} [{Environment.CurrentManagedThreadId}] {m}" + Environment.NewLine); } catch { } } // DIAG
     private async Task<object?> RunCommand(string cmd, JsonElement args)
     {
         switch (cmd)
@@ -200,7 +216,8 @@ public sealed class LocalBridge : IAsyncDisposable
                 string rid = args.GetProperty("requestId").GetString()!;
                 bool accept = args.GetProperty("accept").GetBoolean();
                 var perms = args.TryGetProperty("permissions", out var pe) ? pe.Deserialize<Perms>()! : _host.Settings.DefaultPerms;
-                DiagLog($"host.respond rid={rid} accept={accept} -> {_host.RespondToRequest(rid, accept, perms)}");
+                bool took = _host.RespondToRequest(rid, accept, perms);
+                if (!took) throw new InvalidOperationException("Bu bağlantı isteği artık geçerli değil (süresi doldu ya da vazgeçildi).");
                 return new { };
             }
             case "host.kick":
@@ -407,18 +424,15 @@ public sealed class LocalBridge : IAsyncDisposable
     private void Broadcast(object msg)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(msg, Json);
-        foreach (var ws in _clients.Values)
+        foreach (var c in _clients.Values)
         {
-            if (ws.State != WebSocketState.Open) continue;
-            try { _ = ws.SendAsync(bytes, WebSocketMessageType.Text, true, _cts.Token); } catch { }
+            if (c.Ws.State != WebSocketState.Open) continue;
+            _ = c.SendAsync(bytes).ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
         }
     }
 
-    private static Task SendJson(WebSocket ws, object msg)
-    {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(msg, Json);
-        return ws.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None);
-    }
+    private static Task SendJson(UiClient client, object msg)
+        => client.SendAsync(JsonSerializer.SerializeToUtf8Bytes(msg, Json));
 
     public async ValueTask DisposeAsync()
     {

@@ -16,6 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Tme.Core\Tme.Core.csproj" />
     <ProjectReference Include="..\..\src\Tme.Relay\Tme.Relay.csproj" />
+    <ProjectReference Include="..\..\src\Tme.App\Tme.App.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

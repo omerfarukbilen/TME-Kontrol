@@ -38,6 +38,8 @@ public sealed class HostService : IAsyncDisposable
     public HostSettings Settings { get; }
     public bool Listening => _listener.IsListening;
     public bool RelayConnected => _relay?.IsConnected ?? false;
+    /// <summary>Kullanıcı onayı için azami bekleme; dolunca istek reddedilir.</summary>
+    public TimeSpan ApprovalTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
     public event Action<IncomingRequest>? IncomingRequestRaised;
     public event Action<HostSession>? SessionStarted;
@@ -126,7 +128,7 @@ public sealed class HostService : IAsyncDisposable
                 try
                 {
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    timeout.CancelAfter(TimeSpan.FromSeconds(60));
+                    timeout.CancelAfter(ApprovalTimeout);
                     var (dec, perms) = await tcs.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
                     chosen = perms;
                     return dec;

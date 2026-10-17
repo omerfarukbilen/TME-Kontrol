@@ -14,6 +14,8 @@ public sealed class ControllerManager : IAsyncDisposable
 
     public string DisplayName { get; set; } = Environment.MachineName;
     public string RelayAddress { get; set; } = "";
+    /// <summary>El sıkışma + karşı taraf onayı için azami süre; host onay beklemesinden (60 sn) uzun olmalı.</summary>
+    public TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromSeconds(75);
 
     public event Action<object>? SessionState;   // UI'ya session.state
     public event Action<string, string>? SessionClosed; // sessionId, reason
@@ -70,6 +72,8 @@ public sealed class ControllerManager : IAsyncDisposable
         EmitState(tempId, target, via, "handshake", null, null);
 
         SecureChannel channel;
+        using var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        handshakeCts.CancelAfter(HandshakeTimeout);
         try
         {
             channel = await SecureChannel.ConnectAsClientAsync(raw, password,
@@ -77,7 +81,14 @@ public sealed class ControllerManager : IAsyncDisposable
                 {
                     if (p == HandshakeProgress.WaitingApproval)
                         EmitState(tempId, target, via, "waiting-approval", null, null);
-                }, ct).ConfigureAwait(false);
+                }, handshakeCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            await raw.DisposeAsync().ConfigureAwait(false);
+            const string msg = "Karşı taraf yanıt vermedi (zaman aşımı).";
+            EmitState(tempId, target, via, "failed", msg, null);
+            throw new TimeoutException(msg);
         }
         catch (AuthenticationFailedException ex)
         {
