@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Tme.Core.Sessions;
 
 namespace Tme.App;
@@ -24,26 +25,36 @@ public sealed class AppConfig
     public bool PermEther { get; set; }   // varsayılan kapalı (açık rıza)
     public bool PermUsb { get; set; }     // varsayılan kapalı (açık rıza)
 
+    /// <summary>Son bağlantılar (history.list): hedef, ad, son zaman, yol. Parola ASLA saklanmaz; en çok 12.</summary>
+    public List<HistoryItem> History { get; set; } = new();
+
     private static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TME-Kontrol");
     private static string FilePath => Path.Combine(Dir, "config.json");
 
+    /// <summary>Save'in yazacağı dosya. Load() ayarlar; elle oluşturulan (test) yapılandırmada null → Save diske yazmaz.</summary>
+    [JsonIgnore] public string? SavePath { get; set; }
+
     public static AppConfig Load()
     {
+        AppConfig? cfg = null;
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath)) ?? new AppConfig();
+                cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath));
         }
         catch { }
-        return new AppConfig();
+        cfg ??= new AppConfig();
+        cfg.SavePath = FilePath;
+        return cfg;
     }
 
     public void Save()
     {
+        if (SavePath is null) return;
         try
         {
-            Directory.CreateDirectory(Dir);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            Directory.CreateDirectory(Path.GetDirectoryName(SavePath)!);
+            File.WriteAllText(SavePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch { }
     }

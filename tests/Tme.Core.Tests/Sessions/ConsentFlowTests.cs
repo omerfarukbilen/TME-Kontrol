@@ -91,6 +91,125 @@ public class ConsentFlowTests
         Assert.Contains("zaman aşımı", reply.GetProperty("error").GetString());
     }
 
+    [Fact]
+    public async Task Approval_Timeout_Broadcasts_Incoming_Cancelled()
+    {
+        await using var rig = await Rig.StartAsync(approvalTimeout: TimeSpan.FromSeconds(1));
+
+        await rig.Ui.SendAsync("client.connect", new { target = rig.Target, password = rig.Host.TempPassword, mode = "direct" });
+        var incoming = await rig.Ui.WaitEventAsync("host.incoming", TimeSpan.FromSeconds(10));
+        var cancelled = await rig.Ui.WaitEventAsync("host.incoming.cancelled", TimeSpan.FromSeconds(10));
+        Assert.Equal(incoming.GetProperty("requestId").GetString(), cancelled.GetProperty("requestId").GetString());
+    }
+
+    [Fact]
+    public async Task Answered_Request_Does_Not_Broadcast_Cancelled()
+    {
+        await using var rig = await Rig.StartAsync(approvalTimeout: TimeSpan.FromSeconds(1));
+        string? cancelledId = null;
+        rig.Host.IncomingRequestCancelled += id => cancelledId = id;
+
+        int c = await rig.Ui.SendAsync("client.connect", new { target = rig.Target, password = rig.Host.TempPassword, mode = "direct" });
+        var incoming = await rig.Ui.WaitEventAsync("host.incoming", TimeSpan.FromSeconds(10));
+        await rig.Ui.SendAsync("host.respond", new { requestId = incoming.GetProperty("requestId").GetString(), accept = false });
+        await rig.Ui.WaitReplyAsync(c, TimeSpan.FromSeconds(10));
+        await Task.Delay(1500); // onay süresi geçsin
+        Assert.Null(cancelledId);
+    }
+
+    [Fact]
+    public async Task Client_Cancel_Aborts_Pending_Connect()
+    {
+        await using var rig = await Rig.StartAsync(approvalTimeout: TimeSpan.FromSeconds(30));
+
+        int c = await rig.Ui.SendAsync("client.connect", new { target = rig.Target, password = rig.Host.TempPassword, mode = "direct", connectId = "deneme1" });
+        await rig.Ui.WaitEventAsync("host.incoming", TimeSpan.FromSeconds(10));
+
+        var started = DateTime.UtcNow;
+        int x = await rig.Ui.SendAsync("client.cancel", new { connectId = "deneme1" });
+        var cancelReply = await rig.Ui.WaitReplyAsync(x, TimeSpan.FromSeconds(5));
+        Assert.True(cancelReply.GetProperty("ok").GetBoolean(), cancelReply.ToString());
+        Assert.Equal(1, cancelReply.GetProperty("result").GetProperty("cancelled").GetInt32());
+
+        var reply = await rig.Ui.WaitReplyAsync(c, TimeSpan.FromSeconds(5));
+        Assert.False(reply.GetProperty("ok").GetBoolean());
+        Assert.Contains("iptal", reply.GetProperty("error").GetString());
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(3), "iptal hemen sonuçlanmalı");
+        Assert.Empty(rig.Controllers.Sessions);
+
+        // Bitmiş denemeyi tekrar iptal etmek etkisiz.
+        int y = await rig.Ui.SendAsync("client.cancel", new { target = rig.Target });
+        Assert.Equal(0, (await rig.Ui.WaitReplyAsync(y, TimeSpan.FromSeconds(5))).GetProperty("result").GetProperty("cancelled").GetInt32());
+    }
+
+    [Fact]
+    public async Task Kick_Shows_Turkish_Close_Reason()
+    {
+        await using var rig = await Rig.StartAsync();
+        await ConnectAcceptedAsync(rig);
+        await WaitUntil(() => rig.Host.Sessions.Count == 1);
+
+        rig.Host.Kick(rig.Host.Sessions[0].SessionId);
+        var closed = await rig.Ui.WaitEventAsync("session.closed", TimeSpan.FromSeconds(5));
+        Assert.Equal("Karşı taraf oturumu sonlandırdı", closed.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task View_Socket_Gets_Video_Info_Sent_Before_It_Opened()
+    {
+        await using var rig = await Rig.StartAsync();
+        string sid = await ConnectAcceptedAsync(rig);
+        // Host "video" mesajını ekran soketi yokken gönderir; controller saklamalı.
+        await WaitUntil(() => rig.Controllers.Get(sid)?.Video is not null);
+
+        using var view = new ClientWebSocket();
+        await view.ConnectAsync(new Uri($"ws://127.0.0.1:{rig.Bridge.Port}/view?token={rig.Bridge.Token}&session={sid}"), default);
+        var buf = new byte[1 << 20];
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (true)
+        {
+            var r = await view.ReceiveAsync(buf, cts.Token);
+            if (r.MessageType != WebSocketMessageType.Text) continue;
+            var m = JsonSerializer.Deserialize<JsonElement>(buf.AsSpan(0, r.Count));
+            if (m.GetProperty("type").GetString() != "video") continue;
+            Assert.True(m.TryGetProperty("codec", out var codec) && codec.GetString() is "h264" or "jpeg");
+            break;
+        }
+    }
+
+    [Fact]
+    public async Task History_Records_Connection_Without_Password_And_Removes()
+    {
+        await using var rig = await Rig.StartAsync();
+        await ConnectAcceptedAsync(rig);
+        await WaitUntil(() => rig.Config.History.Count == 1 && rig.Config.History[0].Name.Length > 0);
+
+        int l = await rig.Ui.SendAsync("history.list", new { });
+        var list = (await rig.Ui.WaitReplyAsync(l, TimeSpan.FromSeconds(5))).GetProperty("result");
+        Assert.Equal(1, list.GetArrayLength());
+        var item = list[0];
+        Assert.Equal(rig.Target, item.GetProperty("target").GetString());
+        Assert.Equal(Environment.MachineName, item.GetProperty("name").GetString());
+        Assert.Equal("direct", item.GetProperty("via").GetString());
+        Assert.True(item.TryGetProperty("lastConnected", out _));
+        Assert.DoesNotContain(rig.Host.TempPassword, JsonSerializer.Serialize(rig.Config));
+
+        int r = await rig.Ui.SendAsync("history.remove", new { target = rig.Target });
+        Assert.True((await rig.Ui.WaitReplyAsync(r, TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean());
+        int l2 = await rig.Ui.SendAsync("history.list", new { });
+        Assert.Equal(0, (await rig.Ui.WaitReplyAsync(l2, TimeSpan.FromSeconds(5))).GetProperty("result").GetArrayLength());
+    }
+
+    private static async Task<string> ConnectAcceptedAsync(Rig rig)
+    {
+        int c = await rig.Ui.SendAsync("client.connect", new { target = rig.Target, password = rig.Host.TempPassword, mode = "direct" });
+        var incoming = await rig.Ui.WaitEventAsync("host.incoming", TimeSpan.FromSeconds(10));
+        await rig.Ui.SendAsync("host.respond", new { requestId = incoming.GetProperty("requestId").GetString(), accept = true, permissions = Perms.Default });
+        var reply = await rig.Ui.WaitReplyAsync(c, TimeSpan.FromSeconds(10));
+        Assert.True(reply.GetProperty("ok").GetBoolean(), reply.ToString());
+        return reply.GetProperty("result").GetProperty("sessionId").GetString()!;
+    }
+
     private static async Task WaitUntil(Func<bool> cond)
     {
         var until = DateTime.UtcNow.AddSeconds(5);
@@ -109,6 +228,7 @@ public class ConsentFlowTests
         public required LocalBridge Bridge { get; init; }
         public required UiSocket Ui { get; init; }
         public required string Target { get; init; }
+        public required AppConfig Config { get; init; }
 
         public static async Task<Rig> StartAsync(TimeSpan? approvalTimeout = null)
         {
@@ -120,7 +240,7 @@ public class ConsentFlowTests
             var bridge = new LocalBridge(AppContext.BaseDirectory, config, host, controllers);
             bridge.Start();
             var ui = await UiSocket.ConnectAsync($"ws://127.0.0.1:{bridge.Port}/ws?token={bridge.Token}");
-            return new Rig { Host = host, Controllers = controllers, Bridge = bridge, Ui = ui, Target = $"127.0.0.1:{ListenerPort(host)}" };
+            return new Rig { Host = host, Controllers = controllers, Bridge = bridge, Ui = ui, Target = $"127.0.0.1:{ListenerPort(host)}", Config = config };
         }
 
         private static int ListenerPort(HostService svc)

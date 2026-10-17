@@ -150,6 +150,19 @@ public sealed class HostSession : IAsyncDisposable
         }
     }
 
+    /// <summary>Karşı tarafa nedenli bye gönderip oturumu kapatır (reason: <see cref="CloseReasons"/> kodu).</summary>
+    public async ValueTask CloseAsync(string reason)
+    {
+        try
+        {
+            await _mux.SendControlAsync(new { type = "bye", reason }).ConfigureAwait(false);
+            // Mux gönderimi kuyruklu; kapatmadan önce yüksek öncelikli bye'ın yazılmasına kısa süre tanı.
+            await Task.Delay(150).ConfigureAwait(false);
+        }
+        catch { }
+        await DisposeAsync().ConfigureAwait(false);
+    }
+
     public async ValueTask DisposeAsync()
     {
         try { await _periph.DisposeAsync().ConfigureAwait(false); } catch { }

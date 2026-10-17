@@ -11,6 +11,7 @@ namespace Tme.Core.Sessions;
 public sealed class ControllerSession : IAsyncDisposable
 {
     private readonly Mux _mux;
+    private volatile string? _byeReason;
 
     public string SessionId { get; } = Guid.NewGuid().ToString("N")[..12];
     public string Via { get; }
@@ -47,8 +48,14 @@ public sealed class ControllerSession : IAsyncDisposable
             if (type == MsgType.VideoFrame) VideoFrameReceived?.Invoke(copy);
             VideoReceived?.Invoke(type, copy);
         };
-        _mux.ControlReceived += el => ControlReceived?.Invoke(el);
-        _mux.Closed += ex => Closed?.Invoke(ex?.Message ?? "kapandı");
+        _mux.ControlReceived += el =>
+        {
+            // bye, kapanıştan (EOF) önce aynı alım döngüsünde gelir; nedeni kapanış metni için sakla.
+            if (el.TryGetProperty("type", out var t) && t.GetString() == "bye")
+                _byeReason = el.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() ?? "" : "";
+            ControlReceived?.Invoke(el);
+        };
+        _mux.Closed += ex => Closed?.Invoke(CloseReasons.Describe(_byeReason, ex));
         _mux.Start();
         _ = codecs is null
             ? _mux.SendControlAsync(new { type = "hello", name = displayName, app = "TME-Kontrol/1.0" })
@@ -94,7 +101,7 @@ public sealed class ControllerSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        try { await _mux.SendControlAsync(new { type = "bye" }); } catch { }
+        try { await _mux.SendControlAsync(new { type = "bye", reason = CloseReasons.User }); } catch { }
         try { await Peripherals.DisposeAsync().ConfigureAwait(false); } catch { }
         await Tunnels.DisposeAsync().ConfigureAwait(false);
         await _mux.DisposeAsync().ConfigureAwait(false);

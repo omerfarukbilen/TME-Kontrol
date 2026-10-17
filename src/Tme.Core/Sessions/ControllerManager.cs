@@ -35,6 +35,32 @@ public sealed class ControllerManager : IAsyncDisposable
         public Perms Perms = Perms.ViewOnly;
         public List<MonitorInfo> Monitors = new();
         public int MonitorIndex;
+        /// <summary>Host'un son "video" control mesajı (codec/kodlayıcı). Ekran soketi sonradan açılınca
+        /// bu mesaj kaçmış olur; /view bağlanınca yeniden iletilir.</summary>
+        public JsonElement? Video;
+    }
+
+    private sealed record Attempt(string Target, CancellationTokenSource Cts);
+    private readonly ConcurrentDictionary<string, Attempt> _attempts = new();
+
+    /// <summary>Uzak ad/OS (welcome) geldi: bağlantı geçmişi bu adla güncellenir.</summary>
+    public event Action<Entry>? RemoteIdentified;
+
+    /// <summary>
+    /// Süren bağlanma denemesini iptal eder (arayüzde "Vazgeç"). connectId verilmişse yalnız o deneme,
+    /// yoksa hedefe giden tüm denemeler. İptal edilen deneme sayısını döner.
+    /// </summary>
+    public int CancelConnect(string? connectId, string? target)
+    {
+        int n = 0;
+        foreach (var (id, a) in _attempts)
+        {
+            bool match = !string.IsNullOrEmpty(connectId) ? id == connectId
+                : !string.IsNullOrEmpty(target) && string.Equals(a.Target, target, StringComparison.OrdinalIgnoreCase);
+            if (!match) continue;
+            try { a.Cts.Cancel(); n++; } catch (ObjectDisposedException) { }
+        }
+        return n;
     }
 
     public IEnumerable<Entry> Sessions => _sessions.Values;
@@ -48,31 +74,54 @@ public sealed class ControllerManager : IAsyncDisposable
         return all.Count == 1 ? all[0] : null;
     }
 
-    public async Task<string> ConnectAsync(string target, string password, string mode, CancellationToken ct)
+    public const string CancelledMessage = "Bağlantı denemesi iptal edildi.";
+
+    /// <param name="connectId">Arayüzün deneme kimliği; <see cref="CancelConnect"/> ile iptal için. null ise üretilir.</param>
+    public async Task<string> ConnectAsync(string target, string password, string mode, CancellationToken ct, string? connectId = null)
+    {
+        if (string.IsNullOrEmpty(connectId)) connectId = Guid.NewGuid().ToString("N")[..12];
+        using var cancelCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var attempt = new Attempt(target, cancelCts);
+        if (!_attempts.TryAdd(connectId, attempt)) throw new InvalidOperationException("Bu bağlantı denemesi zaten sürüyor.");
+        try { return await ConnectCoreAsync(target, password, mode, ct, cancelCts.Token).ConfigureAwait(false); }
+        finally { _attempts.TryRemove(new KeyValuePair<string, Attempt>(connectId, attempt)); }
+    }
+
+    /// <param name="ct">Uygulama kapanışı.</param>
+    /// <param name="cancel">ct + kullanıcı iptali (Vazgeç).</param>
+    private async Task<string> ConnectCoreAsync(string target, string password, string mode, CancellationToken ct, CancellationToken cancel)
     {
         string digits = new(target.Where(char.IsDigit).ToArray());
         bool useRelay = mode == "relay" || (mode == "auto" && digits.Length == 9 && !target.Contains('.'));
-
-        Stream raw;
-        string via;
-        if (useRelay)
-        {
-            if (string.IsNullOrWhiteSpace(RelayAddress)) throw new InvalidOperationException("Relay adresi ayarlı değil.");
-            raw = await RelayConnector.ConnectAsync(RelayAddress, digits, ct).ConfigureAwait(false);
-            via = "relay";
-        }
-        else
-        {
-            raw = await DirectConnector.ConnectAsync(target, ct).ConfigureAwait(false);
-            via = "direct";
-        }
+        bool UserCancelled() => cancel.IsCancellationRequested && !ct.IsCancellationRequested;
 
         // Geçici sessionId (el sıkışma ilerlemesi için)
         string tempId = Guid.NewGuid().ToString("N")[..12];
+        string via = useRelay ? "relay" : "direct";
+
+        Stream raw;
+        try
+        {
+            if (useRelay)
+            {
+                if (string.IsNullOrWhiteSpace(RelayAddress)) throw new InvalidOperationException("Relay adresi ayarlı değil.");
+                raw = await RelayConnector.ConnectAsync(RelayAddress, digits, cancel).ConfigureAwait(false);
+            }
+            else
+            {
+                raw = await DirectConnector.ConnectAsync(target, cancel).ConfigureAwait(false);
+            }
+        }
+        catch (Exception) when (UserCancelled())
+        {
+            EmitState(tempId, target, via, "failed", CancelledMessage, null);
+            throw new OperationCanceledException(CancelledMessage);
+        }
+
         EmitState(tempId, target, via, "handshake", null, null);
 
         SecureChannel channel;
-        using var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         handshakeCts.CancelAfter(HandshakeTimeout);
         try
         {
@@ -83,6 +132,13 @@ public sealed class ControllerManager : IAsyncDisposable
                         EmitState(tempId, target, via, "waiting-approval", null, null);
                 }, handshakeCts.Token).ConfigureAwait(false);
         }
+        catch (Exception) when (UserCancelled())
+        {
+            // Soketi kapat: host tarafı el sıkışmayı yarıda bırakılmış görür.
+            await raw.DisposeAsync().ConfigureAwait(false);
+            EmitState(tempId, target, via, "failed", CancelledMessage, null);
+            throw new OperationCanceledException(CancelledMessage);
+        }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             await raw.DisposeAsync().ConfigureAwait(false);
@@ -90,15 +146,19 @@ public sealed class ControllerManager : IAsyncDisposable
             EmitState(tempId, target, via, "failed", msg, null);
             throw new TimeoutException(msg);
         }
-        catch (AuthenticationFailedException ex)
+        catch (Exception ex)
         {
+            await raw.DisposeAsync().ConfigureAwait(false);
             EmitState(tempId, target, via, "failed", ex.Message, null);
             throw;
         }
-        catch (Exception ex)
+
+        if (UserCancelled())
         {
-            EmitState(tempId, target, via, "failed", ex.Message, null);
-            throw;
+            // Onay tam iptal anında geldi: oturumu açmadan kapat.
+            await channel.DisposeAsync().ConfigureAwait(false);
+            EmitState(tempId, target, via, "failed", CancelledMessage, null);
+            throw new OperationCanceledException(CancelledMessage);
         }
 
         var session = new ControllerSession(channel, via);
@@ -111,8 +171,9 @@ public sealed class ControllerManager : IAsyncDisposable
         session.Closed += reason =>
         {
             entry.State = "closed";
-            _sessions.TryRemove(session.SessionId, out _);
-            SessionClosed?.Invoke(session.SessionId, reason);
+            // DisconnectAsync önce kaldırıp kendi olayını yayar; ikinci kez bildirme.
+            if (_sessions.TryRemove(session.SessionId, out _))
+                SessionClosed?.Invoke(session.SessionId, reason);
         };
         session.Start(DisplayName, ControllerSession.DefaultCodecs);
 
@@ -133,6 +194,10 @@ public sealed class ControllerManager : IAsyncDisposable
                 if (el.TryGetProperty("monitors", out var m)) entry.Monitors = m.Deserialize<List<MonitorInfo>>() ?? new();
                 if (el.TryGetProperty("monitorIndex", out var mi)) entry.MonitorIndex = mi.GetInt32();
                 EmitEntry(entry, EntryId(entry));
+                RemoteIdentified?.Invoke(entry);
+                break;
+            case "video":
+                entry.Video = el.Clone();
                 break;
             case "permissions":
                 if (el.TryGetProperty("permissions", out var pp)) entry.Perms = pp.Deserialize<Perms>() ?? entry.Perms;
@@ -165,7 +230,7 @@ public sealed class ControllerManager : IAsyncDisposable
         if (_sessions.TryRemove(sessionId, out var e))
         {
             await e.Session.DisposeAsync().ConfigureAwait(false);
-            SessionClosed?.Invoke(sessionId, "kapatıldı");
+            SessionClosed?.Invoke(sessionId, CloseReasons.Describe(null, null));
         }
     }
 

@@ -64,6 +64,7 @@ public sealed class LocalBridge : IAsyncDisposable
         _ = AcceptLoop();
 
         _host.IncomingRequestRaised += req => Broadcast(new { @event = "host.incoming", data = new { requestId = req.RequestId, remoteName = req.RemoteAddress, remoteAddress = req.RemoteAddress, via = req.Via, permissions = _host.Settings.DefaultPerms } });
+        _host.IncomingRequestCancelled += rid => Broadcast(new { @event = "host.incoming.cancelled", data = new { requestId = rid } });
         _host.StateChanged += () => Broadcast(new { @event = "host.state", data = BuildHostState() });
         _host.SessionStarted += _ => Broadcast(new { @event = "host.state", data = BuildHostState() });
         _host.SessionClosed += (_, _) => Broadcast(new { @event = "host.state", data = BuildHostState() });
@@ -73,6 +74,10 @@ public sealed class LocalBridge : IAsyncDisposable
         _controllers.InventoryReceived += data => Broadcast(new { @event = "inventory", data });
         _controllers.EtherUpdated += st => Broadcast(new { @event = "ether.update", data = st });
         _controllers.DevicesUpdated += st => Broadcast(new { @event = "device.update", data = st });
+        _controllers.RemoteIdentified += e =>
+        {
+            lock (_config) { if (ConnectionHistory.SetName(_config.History, e.Target, e.RemoteName)) _config.Save(); }
+        };
 
         _discovery.AnnounceId = _host.HostId;
         _discovery.AnnounceName = _config.DisplayName;
@@ -230,9 +235,33 @@ public sealed class LocalBridge : IAsyncDisposable
                 string mode = args.TryGetProperty("mode", out var m) ? m.GetString() ?? "auto" : "auto";
                 _controllers.RelayAddress = _config.RelayAddress;
                 _controllers.DisplayName = _config.DisplayName;
-                string sid = await _controllers.ConnectAsync(target, password, mode, _cts.Token).ConfigureAwait(false);
+                string? connectId = args.TryGetProperty("connectId", out var ci) && ci.ValueKind == JsonValueKind.String ? ci.GetString() : null;
+                string sid = await _controllers.ConnectAsync(target, password, mode, _cts.Token, connectId).ConfigureAwait(false);
+                var connected = _controllers.Get(sid);
+                if (connected is not null)
+                    lock (_config)
+                    {
+                        // Yalnız hedef/ad/zaman/yol; parola asla yazılmaz.
+                        ConnectionHistory.Record(_config.History, target, connected.RemoteName, connected.Via, DateTimeOffset.Now);
+                        _config.Save();
+                    }
                 return new { sessionId = sid };
             }
+            case "client.cancel":
+            {
+                string? connectId = args.TryGetProperty("connectId", out var ci) && ci.ValueKind == JsonValueKind.String ? ci.GetString() : null;
+                string? target = args.TryGetProperty("target", out var tg) && tg.ValueKind == JsonValueKind.String ? tg.GetString() : null;
+                if (string.IsNullOrEmpty(connectId) && string.IsNullOrEmpty(target)) throw new InvalidOperationException("connectId ya da target gerekli.");
+                return new { cancelled = _controllers.CancelConnect(connectId, target) };
+            }
+            case "history.list":
+                lock (_config) return _config.History.Select(h => new { target = h.Target, name = h.Name, lastConnected = h.LastConnected, via = h.Via }).ToList();
+            case "history.remove":
+                lock (_config)
+                {
+                    if (ConnectionHistory.Remove(_config.History, args.GetProperty("target").GetString() ?? "")) _config.Save();
+                    return new { };
+                }
             case "client.disconnect":
                 await _controllers.DisconnectAsync(args.GetProperty("sessionId").GetString()!).ConfigureAwait(false);
                 return new { };
@@ -379,6 +408,8 @@ public sealed class LocalBridge : IAsyncDisposable
         }
         session.VideoReceived += OnFrameSafe;
         session.ControlReceived += OnControlSafe;
+        // Host "video" (codec) bilgisini oturum başında, ekran soketi açılmadan yollar: son bilinen değeri ilet.
+        if (entry.Video is { } lastVideo) OnControlSafe(lastVideo);
         try
         {
             var buffer = new byte[16 * 1024];

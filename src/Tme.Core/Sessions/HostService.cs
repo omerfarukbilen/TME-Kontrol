@@ -42,6 +42,8 @@ public sealed class HostService : IAsyncDisposable
     public TimeSpan ApprovalTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
     public event Action<IncomingRequest>? IncomingRequestRaised;
+    /// <summary>Kullanıcı yanıtlamadan biten istek (onay süresi doldu / servis kapandı): requestId. UI onay penceresini kapatır.</summary>
+    public event Action<string>? IncomingRequestCancelled;
     public event Action<HostSession>? SessionStarted;
     public event Action<string, string>? SessionClosed; // (sessionId, reason)
     public event Action? StateChanged;
@@ -133,7 +135,13 @@ public sealed class HostService : IAsyncDisposable
                     chosen = perms;
                     return dec;
                 }
-                catch (OperationCanceledException) { return AuthDecision.Reject; }
+                catch (OperationCanceledException)
+                {
+                    // Önce kaldır: geç gelen host.respond "artık geçerli değil" hatası alsın.
+                    _pending.TryRemove(reqId, out _);
+                    if (tcs.TrySetCanceled()) IncomingRequestCancelled?.Invoke(reqId);
+                    return AuthDecision.Reject;
+                }
                 finally { _pending.TryRemove(reqId, out _); }
             },
         };
@@ -172,7 +180,7 @@ public sealed class HostService : IAsyncDisposable
     {
         if (_sessions.TryRemove(sessionId, out var s))
         {
-            _ = s.DisposeAsync();
+            _ = s.CloseAsync(CloseReasons.Kicked);
             SessionClosed?.Invoke(sessionId, "sonlandırıldı");
             StateChanged?.Invoke();
         }
@@ -183,7 +191,7 @@ public sealed class HostService : IAsyncDisposable
         _cts.Cancel();
         await _listener.DisposeAsync().ConfigureAwait(false);
         if (_relay is not null) await _relay.DisposeAsync().ConfigureAwait(false);
-        foreach (var s in _sessions.Values) await s.DisposeAsync().ConfigureAwait(false);
+        await Task.WhenAll(_sessions.Values.Select(s => s.CloseAsync(CloseReasons.Shutdown).AsTask())).ConfigureAwait(false);
         _cts.Dispose();
     }
 }

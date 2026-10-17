@@ -24,7 +24,8 @@ backend → UI: `{"event": "session.state", "data": {...}}`
 | `host.newPassword` | — | `HostState` |
 | `host.respond` | `{requestId, accept, permissions:{view,input,tunnel,serial,ether,usb}}` | `{}` (eksik izin alanı `false`) |
 | `host.kick` | `{sessionId}` | `{}` |
-| `client.connect` | `{target, password, mode:"auto"\|"direct"\|"relay"}` | `{sessionId}` (bağlanma tamamlanınca; onay bekleme sırasında `session.state` olayları gelir) |
+| `client.connect` | `{target, password, mode:"auto"\|"direct"\|"relay", connectId?}` | `{sessionId}` (bağlanma tamamlanınca; onay bekleme sırasında `session.state` olayları gelir). `connectId`: arayüzün ürettiği deneme kimliği (`client.cancel` için). Başarılı bağlantı son bağlantılara (`history.list`) yazılır |
+| `client.cancel` | `{connectId?, target?}` (en az biri) | `{cancelled: number}` — süren bağlanma denemesini iptal eder ("Vazgeç"): soket kapanır, bekleyen `client.connect` `"Bağlantı denemesi iptal edildi."` hatasıyla döner ve geçici oturum için `session.state {state:"failed"}` gelir. `connectId` varsa yalnız o deneme, yoksa o hedefe giden tüm denemeler. Bitmiş deneme için `cancelled: 0` |
 | `client.disconnect` | `{sessionId}` | `{}` |
 | `client.selectMonitor` | `{sessionId, index}` | `{}` |
 | `client.quality` | `{sessionId, jpeg, maxFps, scale, maxKbps}` | `{}` — `maxKbps`: azami bit hızı (kbps); arayüz 1–20 Mbps kaydırıcısından gönderir (varsayılan 10000) |
@@ -36,8 +37,8 @@ backend → UI: `{"event": "session.state", "data": {...}}`
 | `tunnel.create` | `TunnelSpec` | `Tunnel` |
 | `tunnel.remove` | `{tunnelId}` | `{}` |
 | `discovery.list` | — | `Discovered[]` |
-| `history.list` | — | `HistoryItem[]` |
-| `history.remove` | `{target}` | `{}` |
+| `history.list` | — | `HistoryItem[]` (en yeni başta, en çok 12; `config.json` → `History`, parola **saklanmaz**) |
+| `history.remove` | `{target}` | `{}` (kayıt yoksa da `{}`) |
 | `settings.get` | — | `AppSettings` |
 | `settings.set` | `Partial<AppSettings>` | `AppSettings` |
 
@@ -46,8 +47,9 @@ backend → UI: `{"event": "session.state", "data": {...}}`
 |---|---|
 | `host.state` | `HostState` |
 | `host.incoming` | `{requestId, remoteName, remoteAddress, via:"direct"\|"relay", permissions: Perms}` → UI onay penceresi gösterir; `permissions` = `defaultPerms` (ön seçim) |
+| `host.incoming.cancelled` | `{requestId}` — istek yanıtlanmadan bitti (onay süresi 60 sn doldu / servis kapandı); UI pencereyi kapatır, kuyruktan çıkarır. Sonraki `host.respond` hata döner |
 | `session.state` | `Session` (her değişimde) |
-| `session.closed` | `{sessionId, reason}` |
+| `session.closed` | `{sessionId, reason}` — `reason` Türkçe, kullanıcıya gösterilir: "Karşı taraf oturumu sonlandırdı" (host kesti), "Karşı taraf uygulamayı kapattı", "Karşı taraf oturumu kapattı" (nedensiz bye), "Bağlantı koptu" (bye'sız EOF/ağ hatası), "Bağlantı bozuldu (geçersiz veri)", "Oturum kapatıldı" (yerel `client.disconnect`) |
 | `session.stats` | `{sessionId, fps, kbps, rttMs, frameMs}` (saniyede bir) |
 | `tunnel.update` | `Tunnel` |
 | `tunnel.removed` | `{tunnelId}` |
@@ -116,7 +118,9 @@ type AppSettings = { relayAddress: string; theme: "system"|"light"|"dark"; displ
 - backend → UI **binary**: 1 bayt mesaj türü + tel payload'ı aynen: `0x20` + `VideoFrame` (§5, JPEG karo) veya
   `0x22` + `VideoH264` (§5b, Annex B H.264).
 - backend → UI text: host'tan gelen görüntü control mesajları aynen (PROTOKOL §7): `video`, `vstats`,
-  `cursor`, `cursorShape`.
+  `cursor`, `cursorShape`. Host `video` (codec/kodlayıcı) mesajını oturum başında, ekran soketi açılmadan
+  yollar; backend son `video` mesajını oturumda saklar ve soket açılınca ilk mesaj olarak yeniden iletir
+  (Bilgi sekmesi "Kodlama" alanı bundan dolar).
 - UI → backend text (JSON), düşük gecikme için kısa alanlar:
   - `{"t":"ack","f":frameNo}` — JPEG: son parça çizildiğinde; H.264: VideoDecoder karesi çizildiğinde
   - `{"t":"kf"}` — anahtar kare iste (soket açılınca, çözücü hatasında)
@@ -251,4 +255,7 @@ type DeviceState = { sessionId: string; devices: Device[]; drivers: Driver[] }; 
 - `session.stats` verisine isteğe bağlı `codec: "H.264" | "JPEG"` ve `hw: boolean` eklenebilir; arayüz göstergede "H.264 HW/SW" yazar.
 - `RemoteScreen.onStats` sayı (`fps`) **veya** `{fps, rttMs, kbps, codec, hw, frameMs}` nesnesi çağırabilir; ikisi de kabul edilir ve `session.stats` ile birleştirilir.
 - `inventory` olayı (mevcut, `ControllerManager.InventoryReceived`) aktif oturuma yazılır; veri `Inventory` tipidir.
-- `history.list` / `history.remove` uygulanmamışsa arayüz `localStorage` (`tme-history`) ile çalışır.
+- `history.list` / `history.remove` backend'de uygulanmıştır (`AppConfig.History`). Eski backend "bilinmeyen komut"
+  dönerse ya da liste boşsa arayüz `localStorage` (`tme-history`) ile çalışır.
+- Kapanış nedeni: host oturumu kapatırken `{"type":"bye","reason":"kicked"|"shutdown"}`, controller
+  `{"type":"bye","reason":"user"}` yollar; controller bunu `session.closed.reason` Türkçe metnine çevirir (§3).

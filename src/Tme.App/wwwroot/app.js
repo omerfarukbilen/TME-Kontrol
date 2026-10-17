@@ -112,6 +112,10 @@
           return this.host;
         case "host.setSettings": Object.assign(this.host.settings, a); this.host.listening = this.host.settings.enabled; return this.host;
         case "host.respond":
+          if (this._lastReq && this._lastReq.requestId === a.requestId) {
+            if (this._lastReq.answered) throw new Error("Bu bağlantı isteği artık geçerli değil (süresi doldu ya da vazgeçildi).");
+            this._lastReq.answered = true;
+          }
           if (a.accept) {
             const req = this._lastReq || {};
             const hs = { sessionId: "h" + Date.now(), remoteName: req.remoteName || "UZAK", remoteAddress: req.remoteAddress || "", since: new Date().toISOString(), perms: a.permissions, activeEther: [], activeDevices: [] };
@@ -139,6 +143,11 @@
         ];
         case "history.remove": return {};
         case "client.connect": return this._connect(a);
+        case "client.cancel": {
+          const hit = Object.entries(this.attempts || {}).filter(([id, x]) => a.connectId ? id === a.connectId : x.target === a.target);
+          hit.forEach(([, x]) => x.cancel());
+          return { cancelled: hit.length };
+        }
         case "client.disconnect":
           this._later(100, () => this._emit("session.closed", { sessionId: a.sessionId, reason: "kapatıldı" })); return {};
         case "client.selectMonitor": return {};
@@ -224,17 +233,27 @@
       setTimeout(() => this._etherTick(sid), 1000);
     }
     _connect(a) {
-      const target = a.target, tmp = "tmp" + Date.now();
+      const target = a.target, tmp = "tmp" + Date.now(), cid = a.connectId || tmp;
       const st = (state, extra) => this._emit("session.state", { sessionId: tmp, target, via: a.mode === "relay" ? "relay" : "direct", state, ...extra });
-      return new Promise((resolve, reject) => {
+      const timers = [];
+      const later = (ms, fn) => timers.push(setTimeout(fn, ms));
+      this.attempts = this.attempts || {};
+      return new Promise((res, rej) => {
+        const resolve = (x) => { delete this.attempts[cid]; res(x); };
+        const reject = (e) => { delete this.attempts[cid]; rej(e); };
+        // client.cancel: zamanlayıcıları durdur, denemeyi hatayla bitir (gerçek backend gibi).
+        this.attempts[cid] = { target, cancel: () => {
+          timers.forEach(clearTimeout);
+          st("failed", { error: "Bağlantı denemesi iptal edildi." }); reject(new Error("Bağlantı denemesi iptal edildi."));
+        } };
         st("connecting");
-        this._later(500, () => st("handshake"));
+        later(500, () => st("handshake"));
         if (target.replace(/\D/g, "") === "000000000") {
-          this._later(1100, () => { st("failed", { error: "Hedef bulunamadı (relay: kimlik kayıtlı değil)" }); reject(new Error("Hedef bulunamadı")); });
+          later(1100, () => { st("failed", { error: "Hedef bulunamadı (relay: kimlik kayıtlı değil)" }); reject(new Error("Hedef bulunamadı")); });
           return;
         }
-        this._later(1100, () => st("waiting-approval"));
-        this._later(2600, () => {
+        later(1100, () => st("waiting-approval"));
+        later(2600, () => {
           const sid = "mock" + Date.now();
           const peer = this.peers.find((p) => p.id === target.replace(/\D/g, "") || p.address === target);
           this._emit("session.state", {
@@ -250,8 +269,10 @@
       });
     }
     simulateIncoming() {
-      this._lastReq = { requestId: "r" + Date.now(), remoteName: "SERVIS-LAPTOP", remoteAddress: "85.104.22.17", via: "relay", permissions: this._clone(this.host.settings.defaultPerms) };
-      this._emit("host.incoming", this._lastReq);
+      const req = this._lastReq = { requestId: "r" + Date.now(), remoteName: "SERVIS-LAPTOP", remoteAddress: "85.104.22.17", via: "relay", permissions: this._clone(this.host.settings.defaultPerms) };
+      this._emit("host.incoming", req);
+      // Gerçek host gibi: 60 sn içinde yanıt yoksa istek düşer.
+      this._later(this.approvalMs || 60000, () => { if (!req.answered) (req.answered = true) && this._emit("host.incoming.cancelled", { requestId: req.requestId }); });
     }
   }
 
@@ -606,7 +627,11 @@
   $("#connectForm").addEventListener("submit", (e) => { e.preventDefault(); doConnect(); });
   $("#connCancel").addEventListener("click", () => {
     const wasFailed = $("#connProgress").classList.contains("failed");
-    if (state.pending) cancelled.add(state.pending.target);
+    if (state.pending && !wasFailed) {
+      // Arka uçtaki denemeyi durdur (soket kapanır); eski arka uç için bağlanırsa kes yedeği.
+      cancelled.add(state.pending.target);
+      bridge.send("client.cancel", { connectId: state.pending.connectId, target: state.pending.target }).catch(() => {});
+    }
     endPending(); if (!wasFailed) toast("Bağlantı denemesi bırakıldı", "warn");
   });
 
@@ -638,15 +663,16 @@
     if (!target) { shake(); toast("Kimlik ya da adres yazın", "warn"); $("#connTarget").focus(); return; }
     if (state.pending) return;
     cancelled.delete(target);
-    state.pending = { target, step: "connecting" };
+    const connectId = "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    state.pending = { target, step: "connecting", connectId };
     setBusy(true, "Bağlanıyor…");
     setStep("connecting");
     try {
-      const r = await bridge.send("client.connect", { target, password, mode: connMode });
+      const r = await bridge.send("client.connect", { target, password, mode: connMode, connectId });
       const s = r && state.sessions.get(r.sessionId);
       if (s && state.pending) finishPending(s.info);
     } catch (e) {
-      if (state.pending && state.pending.target === target) failPending(e.message);
+      if (state.pending && state.pending.connectId === connectId) failPending(e.message);
     }
   }
   function shake() { const c = $("#connectForm"); c.classList.remove("shake"); void c.offsetWidth; c.classList.add("shake"); }
@@ -1150,6 +1176,16 @@
   const incomingQueue = [];
   let lastFocus = null;
   bridge.on("host.incoming", (d) => { incomingQueue.push(d); if ($("#incoming").hidden) nextIncoming(); });
+  // Onay süresi doldu (ya da istek geçersizleşti): pencere açık kalmasın.
+  bridge.on("host.incoming.cancelled", (d) => {
+    const i = incomingQueue.findIndex((x) => x.requestId === (d && d.requestId)); if (i < 0) return;
+    const shown = i === 0 && !$("#incoming").hidden;
+    const req = incomingQueue.splice(i, 1)[0];
+    if (!shown) return;
+    $("#incoming").hidden = true;
+    toast(`Bağlantı isteğinin süresi doldu: ${req.remoteName || req.remoteAddress || "bilinmeyen"}`, "warn");
+    if (incomingQueue.length) nextIncoming(); else lastFocus && lastFocus.focus && lastFocus.focus();
+  });
   function nextIncoming() {
     const d = incomingQueue[0]; if (!d) return;
     lastFocus = document.activeElement;
