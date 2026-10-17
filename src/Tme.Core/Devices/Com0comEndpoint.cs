@@ -123,8 +123,18 @@ public sealed class Com0comEndpoint : ISerialEndpoint
         var outBuf = new byte[3 + 3 + 6 + 5];
         if (!Native.DeviceIoControlSync(_handle, Native.IOCTL_SERIAL_LSRMST_INSERT, inBuf, outBuf, out int returned))
             throw new IOException("Sanal COM escape modu açılamadı (com0com sürümü eski olabilir): " + new Win32Exception().Message);
-        _parser.Feed(outBuf.AsSpan(0, returned), _pending, _initialEvents);
+        var initial = new List<Com0comEscapeParser.Event>();
+        _parser.Feed(outBuf.AsSpan(0, returned), _pending, initial);
+        _initialEvents.AddRange(InitialStateEvents(initial));
     }
+
+    /// <summary>
+    /// Açılış durumundan (IOCTL_GET) uzağa gidecek olaylar. com0com RBR'yi yalnız baud DEĞİŞİNCE eklediği için açılış
+    /// durumu iletilmelidir; tek istisna 1200: hiç açılmamış com0com ucunun varsayılanıdır ve uzaktaki Leonardo/Micro'da
+    /// (DTR kapalıyken 1200) bootloader'ı tetikler. Bilinen bedel: uygulama portu tam da 1200'de açarsa uzağa gitmez.
+    /// </summary>
+    internal static IEnumerable<Com0comEscapeParser.Event> InitialStateEvents(IEnumerable<Com0comEscapeParser.Event> events) =>
+        events.Where(e => e is not Com0comEscapeParser.BaudEvent { Baud: 1200 });
 
     public async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct)
     {
