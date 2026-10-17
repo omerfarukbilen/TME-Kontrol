@@ -27,7 +27,7 @@ backend → UI: `{"event": "session.state", "data": {...}}`
 | `client.connect` | `{target, password, mode:"auto"\|"direct"\|"relay"}` | `{sessionId}` (bağlanma tamamlanınca; onay bekleme sırasında `session.state` olayları gelir) |
 | `client.disconnect` | `{sessionId}` | `{}` |
 | `client.selectMonitor` | `{sessionId, index}` | `{}` |
-| `client.quality` | `{sessionId, jpeg, maxFps, scale}` | `{}` |
+| `client.quality` | `{sessionId, jpeg, maxFps, scale, maxKbps}` | `{}` — `maxKbps`: azami bit hızı (kbps); arayüz 1–20 Mbps kaydırıcısından gönderir (varsayılan 10000) |
 | `client.sendText` | `{sessionId, text}` | `{}` |
 | `client.cad` | `{sessionId}` | `{}` (Ctrl+Alt+Del) |
 | `client.clipboard` | `{sessionId, text}` | `{}` |

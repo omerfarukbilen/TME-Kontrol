@@ -11,7 +11,7 @@ public sealed class HostSettings
     public int Port { get; set; } = Wire.DefaultHostPort;
     public bool RequireConsent { get; set; } = true;
     public string? PermanentPassword { get; set; }
-    public Perms DefaultPerms { get; set; } = Perms.All;
+    public Perms DefaultPerms { get; set; } = Perms.Default;
     public bool AllowLanDiscovery { get; set; } = true;
     public bool UseRelay { get; set; } = true;
     public string RelayAddress { get; set; } = "";

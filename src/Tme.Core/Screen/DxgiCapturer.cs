@@ -20,7 +20,7 @@ public enum DxgiAcquire
 /// CPU gereken yedek yol için <see cref="MapToCpu"/>. İmleç görüntüye dahil değildir.
 /// Döndürülmüş monitörlerde ve oluşturulamazsa <see cref="TryCreate"/> null döner (GDI'ya düşülür).
 /// </summary>
-public sealed class DxgiCapturer : IDisposable
+public sealed class DxgiCapturer : IGpuCapturer
 {
     private readonly IDXGIOutputDuplication _dup;
     private readonly ID3D11Texture2D _frame;
@@ -36,6 +36,9 @@ public sealed class DxgiCapturer : IDisposable
     public int Height { get; }
     /// <summary>En az bir kare kopyalandı mı (Texture geçerli içerik taşıyor mu).</summary>
     public bool HasFrame { get; private set; }
+    /// <summary>Doku DXGI yerine GDI ile dolduruldu ve DXGI henüz kare vermedi.</summary>
+    public bool Seeded { get; private set; }
+    public string Kind => "dxgi";
 
     private DxgiCapturer(MonitorInfo monitor, D3DDevice d3d, IDXGIOutputDuplication dup, int w, int h)
     {
@@ -115,13 +118,16 @@ public sealed class DxgiCapturer : IDisposable
         if (hr.Failure) return DxgiAcquire.Lost;
         try
         {
-            // Yalnızca imleç güncellemesi: görüntü değişmedi.
-            if (info.LastPresentTime == 0) return DxgiAcquire.NoChange;
-            if (HasFrame && !HasDirtyRegions(info)) return DxgiAcquire.NoChange;
+            // Yalnızca imleç güncellemesi: görüntü değişmedi. Ama elde DXGI'den gelmiş kare yoksa
+            // (ilk kare ya da GDI tohumu) yüzey yine de masaüstünü taşır → kopyala.
+            bool needFirst = !HasFrame || Seeded;
+            if (!needFirst && (info.LastPresentTime == 0 || !HasDirtyRegions(info))) return DxgiAcquire.NoChange;
+            if (res is null) return DxgiAcquire.NoChange;
 
-            using var tex = res!.QueryInterface<ID3D11Texture2D>();
+            using var tex = res.QueryInterface<ID3D11Texture2D>();
             D3D.Context.CopyResource(_frame, tex);
             HasFrame = true;
+            Seeded = false;
             return DxgiAcquire.NewFrame;
         }
         catch (SharpGenException)
@@ -149,6 +155,23 @@ public sealed class DxgiCapturer : IDisposable
         }
         if (hr.Failure) return true; // emin değilsek kareyi üret
         return required > 0;
+    }
+
+    /// <summary>
+    /// DXGI hiç kare vermediyse (ekran durağan/kapalı: AcquireNextFrame sürekli zaman aşımı) dokuyu GDI BitBlt ile
+    /// doldurur. BitBlt da başarısızsa (kilitli ekran) doku siyah kalır — yine de geçerli bir zorunlu kare olur.
+    /// </summary>
+    public void EnsureFrame()
+    {
+        if (HasFrame || _disposed) return;
+        Unmap();
+        using (var gdi = new GdiCapturer(Monitor with { W = Width, H = Height }, drawCursor: false))
+        {
+            var f = gdi.Capture();
+            D3D.Context.UpdateSubresource(_frame, 0, null, f.Bits, (uint)f.Stride, 0);
+        }
+        HasFrame = true;
+        Seeded = true;
     }
 
     /// <summary>Son kareyi CPU belleğine kopyalar (JPEG yedek yolu). Bir sonraki Acquire/MapToCpu'ya kadar geçerli.</summary>
