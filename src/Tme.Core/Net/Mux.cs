@@ -96,7 +96,7 @@ public sealed class Mux : IStreamMux, IControlChannel, IAsyncDisposable
                 else if (_sendQueues[(int)Priority.Normal].TryDequeue(out frame)) lowSkip++;
 
                 if (frame is null) continue;
-                if (frame.Length >= 5 && frame[0] == (byte)MsgType.VideoFrame)
+                if (frame.Length >= 5 && (frame[0] == (byte)MsgType.VideoFrame || frame[0] == (byte)MsgType.VideoH264))
                     Interlocked.Add(ref _pendingNormalBytes, -frame.Length);
                 await _channel.WriteRecordAsync(frame, _cts.Token).ConfigureAwait(false);
             }
@@ -144,6 +144,7 @@ public sealed class Mux : IStreamMux, IControlChannel, IAsyncDisposable
                 _rttMs = Stopwatch.GetElapsedTime(sentTicks).TotalMilliseconds;
                 break;
             case MsgType.VideoFrame:
+            case MsgType.VideoH264:
             case MsgType.VideoAck:
             case MsgType.Input:
                 MessageReceived?.Invoke(type, payload);

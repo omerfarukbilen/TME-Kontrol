@@ -24,6 +24,8 @@ public static class Wire
     public const int StreamInitialWindow = 256 * 1024;
     public const int StreamCreditThreshold = 64 * 1024;
     public const int MaxUnackedFrames = 2;
+    /// <summary>H.264 akışında izin verilen en fazla onaylanmamış kare (FPS'e göre 2..10 arası seçilir).</summary>
+    public const int MaxUnackedFramesH264 = 10;
 
     public const byte AuthFail = 0x00, AuthOk = 0x01, AuthPending = 0x02;
 }
@@ -35,6 +37,7 @@ public enum MsgType : byte
     Control = 0x10,
     VideoFrame = 0x20,
     VideoAck = 0x21,
+    VideoH264 = 0x22,
     Input = 0x30,
     StreamOpen = 0x40,
     StreamOpenResult = 0x41,
