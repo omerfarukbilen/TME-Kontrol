@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>TME Kontrol</title>
+<link rel="stylesheet" href="app.css" />
+</head>
+<body>
+<div class="bg">
+  <div class="blob blob-1"></div>
+  <div class="blob blob-2"></div>
+  <div class="grid-overlay"></div>
+</div>
+
+<!-- Kenar çubuğu -->
+<nav class="sidebar">
+  <div class="brand">
+    <div class="brand-mark" id="brandMark" aria-hidden="true">
+      <svg viewBox="0 0 40 40" width="34" height="34">
+        <circle class="bm-ring" cx="20" cy="20" r="15" />
+        <path class="bm-spark" d="M20 8 L24 20 L20 32 L16 20 Z" />
+        <circle class="bm-core" cx="20" cy="20" r="4" />
+      </svg>
+    </div>
+    <div class="brand-text">
+      <strong>TME Kontrol</strong>
+      <span>uzaktan erişim</span>
+    </div>
+  </div>
+
+  <button class="nav-item active" data-view="connect">
+    <svg viewBox="0 0 24 24" class="ico"><path d="M4 12h10m0 0-4-4m4 4-4 4M15 5h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-4"/></svg>
+    <span>Bağlan</span>
+  </button>
+  <button class="nav-item" data-view="host">
+    <svg viewBox="0 0 24 24" class="ico"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+    <span>Bu Bilgisayar</span>
+  </button>
+  <button class="nav-item" data-view="sessions">
+    <svg viewBox="0 0 24 24" class="ico"><path d="M7 8h10M7 12h10M7 16h6"/><rect x="3" y="4" width="18" height="16" rx="2"/></svg>
+    <span>Oturumlar</span>
+    <em class="badge" id="sessBadge" hidden>0</em>
+  </button>
+  <button class="nav-item" data-view="settings">
+    <svg viewBox="0 0 24 24" class="ico"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2m0-14-2 2M7 17l-2 2"/></svg>
+    <span>Ayarlar</span>
+  </button>
+
+  <div class="sidebar-foot">
+    <div class="conn-pill" id="hostPill">
+      <span class="dot" id="hostDot"></span>
+      <span id="hostPillText">başlatılıyor…</span>
+    </div>
+  </div>
+</nav>
+
+<!-- İçerik -->
+<main class="content">
+
+  <!-- Bağlan -->
+  <section class="view active" id="view-connect">
+    <div class="hero">
+      <div class="orbit" aria-hidden="true">
+        <span class="ring r1"></span><span class="ring r2"></span><span class="ring r3"></span>
+        <span class="sat s1"></span><span class="sat s2"></span>
+      </div>
+      <h1>Başka bir bilgisayara bağlan</h1>
+      <p class="sub">9 haneli kimlik ya da IP adresi girin. Karşı taraf bağlantıyı onaylayacak.</p>
+
+      <div class="connect-card glass">
+        <label class="field">
+          <span>Kimlik veya adres</span>
+          <input id="connTarget" inputmode="text" autocomplete="off" placeholder="123 456 789  ·  192.168.1.20" />
+        </label>
+        <label class="field">
+          <span>Parola</span>
+          <input id="connPass" type="password" autocomplete="off" placeholder="karşı taraftaki parola" />
+        </label>
+        <div class="row">
+          <div class="seg" id="connMode" role="tablist">
+            <button class="seg-btn active" data-mode="auto">Otomatik</button>
+            <button class="seg-btn" data-mode="direct">Doğrudan</button>
+            <button class="seg-btn" data-mode="relay">Relay</button>
+          </div>
+          <button class="btn primary" id="connectBtn">
+            <span>Bağlan</span>
+            <svg viewBox="0 0 24 24" class="ico"><path d="M5 12h14m0 0-6-6m6 6-6 6"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="columns">
+        <div class="mini glass">
+          <h3>Ağda bulunanlar</h3>
+          <ul class="list" id="discoveryList"><li class="empty">aranıyor…</li></ul>
+        </div>
+        <div class="mini glass">
+          <h3>Son bağlantılar</h3>
+          <ul class="list" id="historyList"><li class="empty">henüz yok</li></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Bu Bilgisayar -->
+  <section class="view" id="view-host">
+    <header class="view-head">
+      <h2>Bu Bilgisayar</h2>
+      <p>Başkalarının bu makineye bağlanması için kimlik ve parola.</p>
+    </header>
+    <div class="host-grid">
+      <div class="id-card glass">
+        <div class="id-row">
+          <div>
+            <label>Kimliğiniz</label>
+            <div class="big-id" id="hostId">— — —</div>
+          </div>
+          <button class="icon-btn" id="copyId" title="Kopyala">
+            <svg viewBox="0 0 24 24" class="ico"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
+          </button>
+        </div>
+        <div class="id-row">
+          <div>
+            <label>Tek seferlik parola</label>
+            <div class="big-pass" id="hostPass">••••••••</div>
+          </div>
+          <button class="icon-btn" id="newPass" title="Yenile">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v4h-4"/></svg>
+          </button>
+        </div>
+        <div class="status-chips">
+          <span class="chip" id="chipListen"><span class="dot"></span>dinleniyor</span>
+          <span class="chip" id="chipRelay"><span class="dot"></span>relay</span>
+        </div>
+        <div class="lan-addrs" id="lanAddrs"></div>
+      </div>
+
+      <div class="settings-card glass">
+        <h3>Erişim ayarları</h3>
+        <label class="toggle"><input type="checkbox" id="setEnabled" checked><span class="sw"></span>Gelen bağlantılara izin ver</label>
+        <label class="toggle"><input type="checkbox" id="setConsent" checked><span class="sw"></span>Her bağlantıda onayımı iste</label>
+        <label class="toggle"><input type="checkbox" id="setDiscovery" checked><span class="sw"></span>Yerel ağda görünür ol</label>
+        <label class="toggle"><input type="checkbox" id="setRelay" checked><span class="sw"></span>Relay sunucusunu kullan</label>
+        <div class="perm-head">Varsayılan izinler</div>
+        <div class="perm-grid">
+          <label class="toggle sm"><input type="checkbox" id="permView" checked><span class="sw"></span>Ekranı gör</label>
+          <label class="toggle sm"><input type="checkbox" id="permInput" checked><span class="sw"></span>Klavye/fare</label>
+          <label class="toggle sm"><input type="checkbox" id="permTunnel" checked><span class="sw"></span>Ağ portları</label>
+          <label class="toggle sm"><input type="checkbox" id="permSerial" checked><span class="sw"></span>Seri portlar</label>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Oturumlar -->
+  <section class="view" id="view-sessions">
+    <header class="view-head">
+      <h2>Oturumlar</h2>
+      <p>Bu makineye bağlı olanlar ve sizin bağlandıklarınız.</p>
+    </header>
+    <div class="sess-wrap">
+      <div class="mini glass">
+        <h3>Bu makineye bağlı olanlar</h3>
+        <ul class="list" id="hostSessions"><li class="empty">bağlı kimse yok</li></ul>
+      </div>
+      <div class="mini glass">
+        <h3>Sizin bağlandıklarınız</h3>
+        <ul class="list" id="clientSessions"><li class="empty">aktif oturum yok</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Ayarlar -->
+  <section class="view" id="view-settings">
+    <header class="view-head">
+      <h2>Ayarlar</h2>
+      <p>Görünen ad, relay sunucusu ve tema.</p>
+    </header>
+    <div class="settings-card glass wide">
+      <label class="field"><span>Görünen ad</span><input id="setDisplayName" /></label>
+      <label class="field"><span>Relay sunucu adresi</span><input id="setRelayAddr" placeholder="relay.ornek.com:47900" /></label>
+      <label class="field"><span>Tema</span>
+        <div class="seg" id="themeSeg">
+          <button class="seg-btn" data-theme="system">Sistem</button>
+          <button class="seg-btn" data-theme="dark">Koyu</button>
+          <button class="seg-btn" data-theme="light">Açık</button>
+        </div>
+      </label>
+      <button class="btn primary" id="saveSettings"><span>Kaydet</span></button>
+    </div>
+  </section>
+
+  <!-- Uzak oturum (tam ekran katman) -->
+  <section class="remote-stage" id="remoteStage" hidden>
+    <div class="remote-toolbar glass">
+      <button class="icon-btn" id="remoteBack" title="Geri"><svg viewBox="0 0 24 24" class="ico"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <div class="remote-title"><strong id="remoteName">—</strong><span id="remoteStat">0 fps · 0 ms</span></div>
+      <div class="spacer"></div>
+      <select id="monitorSel" class="sel" title="Monitör"></select>
+      <select id="qualitySel" class="sel" title="Kalite">
+        <option value="high">Yüksek</option>
+        <option value="balanced" selected>Dengeli</option>
+        <option value="fast">Hızlı</option>
+      </select>
+      <button class="icon-btn" id="btnKeyframe" title="Tazele"><svg viewBox="0 0 24 24" class="ico"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v4h-4"/></svg></button>
+      <button class="icon-btn" id="btnCad" title="Ctrl+Alt+Del">CAD</button>
+      <button class="icon-btn" id="btnPorts" title="Portlar"><svg viewBox="0 0 24 24" class="ico"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg></button>
+      <button class="icon-btn" id="btnFull" title="Tam ekran"><svg viewBox="0 0 24 24" class="ico"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    </div>
+    <div class="remote-body">
+      <div class="screen-wrap" id="screenWrap">
+        <canvas id="screen"></canvas>
+        <div class="screen-hint" id="screenHint">bağlanıyor…</div>
+      </div>
+      <aside class="ports-panel" id="portsPanel" hidden>
+        <div class="tabs">
+          <button class="tab active" data-tab="tunnels">Portlar</button>
+          <button class="tab" data-tab="inventory">Envanter</button>
+        </div>
+        <div class="tab-body" id="tab-tunnels">
+          <div class="tunnel-new">
+            <select id="tunKind" class="sel">
+              <option value="tcp">TCP yönlendir</option>
+              <option value="udp">UDP yönlendir</option>
+              <option value="socks">SOCKS5 proxy</option>
+              <option value="serial">Seri (COM)</option>
+            </select>
+            <div class="tun-fields" id="tunFields"></div>
+            <button class="btn primary sm" id="tunAdd"><span>Ekle</span></button>
+          </div>
+          <ul class="tunnel-list" id="tunnelList"><li class="empty">tünel yok</li></ul>
+        </div>
+        <div class="tab-body" id="tab-inventory" hidden>
+          <button class="btn sm" id="invRefresh"><span>Envanteri getir</span></button>
+          <div id="inventoryBox" class="inv-box"><div class="empty">henüz getirilmedi</div></div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+</main>
+
+<!-- Gelen istek modalı -->
+<div class="modal-layer" id="incomingModal" hidden>
+  <div class="modal glass">
+    <div class="modal-icon"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z"/><path d="M12 8v5m0 3h.01"/></svg></div>
+    <h3>Gelen bağlantı</h3>
+    <p id="incomingText">Bir bilgisayar bağlanmak istiyor.</p>
+    <div class="perm-grid">
+      <label class="toggle sm"><input type="checkbox" id="inPermView" checked><span class="sw"></span>Ekranı gör</label>
+      <label class="toggle sm"><input type="checkbox" id="inPermInput" checked><span class="sw"></span>Klavye/fare</label>
+      <label class="toggle sm"><input type="checkbox" id="inPermTunnel" checked><span class="sw"></span>Ağ portları</label>
+      <label class="toggle sm"><input type="checkbox" id="inPermSerial" checked><span class="sw"></span>Seri portlar</label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn ghost" id="rejectBtn">Reddet</button>
+      <button class="btn primary" id="acceptBtn">İzin ver</button>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script src="view.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

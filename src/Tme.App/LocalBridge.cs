@@ -53,6 +53,7 @@ public sealed class LocalBridge : IAsyncDisposable
 
         _controllers.SessionState += s => Broadcast(new { @event = "session.state", data = s });
         _controllers.SessionClosed += (id, reason) => Broadcast(new { @event = "session.closed", data = new { sessionId = id, reason } });
+        _controllers.InventoryReceived += data => Broadcast(new { @event = "inventory", data });
 
         _discovery.AnnounceId = _host.HostId;
         _discovery.AnnounceName = _config.DisplayName;

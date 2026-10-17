@@ -15,6 +15,7 @@ public sealed class ControllerManager : IAsyncDisposable
 
     public event Action<object>? SessionState;   // UI'ya session.state
     public event Action<string, string>? SessionClosed; // sessionId, reason
+    public event Action<JsonElement>? InventoryReceived; // host envanteri (control olayı)
 
     public sealed class Entry
     {
@@ -111,6 +112,9 @@ public sealed class ControllerManager : IAsyncDisposable
             case "monitors":
                 if (el.TryGetProperty("monitors", out var m2)) entry.Monitors = m2.Deserialize<List<MonitorInfo>>() ?? new();
                 EmitEntry(entry, EntryId(entry));
+                break;
+            case "inventory":
+                if (el.TryGetProperty("data", out var inv)) InventoryReceived?.Invoke(inv.Clone());
                 break;
         }
     }
