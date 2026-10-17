@@ -598,6 +598,7 @@
     });
     $("#connProgressText").textContent = err ? err : STEP_TEXT[step] || step;
     $("#connCancel").textContent = err ? "Kapat" : "Vazgeç";
+    $("#connCancel").hidden = step === "connected" && !err;
     scene.set(err ? "failed" : step);
   }
   function setBusy(on, label) {

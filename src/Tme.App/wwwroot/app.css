@@ -157,7 +157,8 @@ kbd { font: 500 11.5px var(--sans); padding: 1px 6px; border: 1px solid var(--li
 @keyframes viewIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 
 /* ---------- Bağlan ---------- */
-.connect { max-width: 680px; margin: 0 auto; padding: clamp(24px, 7vh, 72px) 32px 48px; display: flex; flex-direction: column; align-items: stretch; }
+#view-connect.active { display: flex; }
+.connect { flex: 1; width: 100%; max-width: 680px; margin: 0 auto; padding: 32px 32px 9vh; display: flex; flex-direction: column; justify-content: center; align-items: stretch; }
 .greet {
   margin: 4px 0 22px; text-align: center;
   font: 400 clamp(30px, 4.2vw, 40px)/1.15 var(--serif); letter-spacing: -.015em; color: var(--text);
@@ -487,9 +488,9 @@ select.input { padding-right: 8px; }
   transition: transform .42s var(--ease-out), visibility 0s;
 }
 .s-body.no-panel .drawer { transform: translateX(100%); visibility: hidden; transition: transform .42s var(--ease-out), visibility 0s .42s; }
-.tabs { position: relative; display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--line); flex: none; }
+.tabs { position: relative; display: flex; justify-content: space-between; gap: 0; padding: 0 14px; border-bottom: 1px solid var(--line); flex: none; }
 .tabs [role="tab"] {
-  position: relative; display: inline-flex; align-items: center; gap: 5px; height: 44px; padding: 0 8px; border: 0; background: none;
+  position: relative; display: inline-flex; align-items: center; gap: 5px; height: 44px; padding: 0 4px; border: 0; background: none;
   color: var(--text-3); font-weight: 500; font-size: 13.5px; transition: color .2s;
 }
 .tabs [role="tab"]:hover:not(:disabled) { color: var(--text); }
@@ -623,6 +624,7 @@ select.input { padding-right: 8px; }
 .toast {
   display: inline-flex; align-items: center; gap: 10px; max-width: min(520px, calc(100vw - 32px)); padding: 9px 14px; border-radius: 10px;
   background: var(--text); color: var(--bg); font-size: 13.5px; box-shadow: var(--shadow-lg); pointer-events: auto;
+  border: 1px solid color-mix(in srgb, var(--bg) 22%, transparent);
   animation: toastIn .38s var(--spring);
 }
 .toast .ico { width: 16px; height: 16px; }
@@ -654,7 +656,7 @@ select.input { padding-right: 8px; }
   .s-tab small { display: none; }
 }
 @media (max-height: 700px) {
-  .connect { padding-top: 16px; }
+  .connect { padding-top: 16px; padding-bottom: 32px; }
   .link-art svg { width: min(340px, 100%); }
   .greet { margin-bottom: 16px; }
   .shelf { margin-top: 18px; }
