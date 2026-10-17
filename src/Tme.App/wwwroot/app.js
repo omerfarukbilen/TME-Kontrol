@@ -5,6 +5,12 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const token = new URLSearchParams(location.search).get("token");
+  // Bağlantı adresi mi (bağlantı bağlantısı): http(s)://, ws(s):// ya da *.trycloudflare.com. Backend ile aynı kural.
+  function isTunnelTarget(t) {
+    t = String(t || "").trim();
+    if (/^(https?|wss?):\/\//i.test(t)) return true;
+    return /\.trycloudflare\.com$/i.test(t.split("/")[0].split(":")[0]);
+  }
 
   // ======================================================================
   // Köprü
@@ -62,7 +68,12 @@
         { id: "707808909", name: "HAT2-HMI", address: "192.168.1.70", port: 47800, lastSeen: new Date(Date.now() - 420000).toISOString() },
       ];
       setTimeout(() => this._emit("discovery.update", this.peers), 500);
+      // Bağlantı bağlantısı (genel adres). ?cf=missing → cloudflared kurulu değilmiş gibi.
+      this.cfMissing = new URLSearchParams(location.search).get("cf") === "missing";
+      this.share = { state: "stopped", publicUrl: null, lastError: null, installHint: null, installUrl: null,
+        persistent: false, persistentUrl: null, persistentPort: 47811, localPort: null };
     }
+    _shareSet(patch) { Object.assign(this.share, patch); this._emit("share.update", this._clone(this.share)); }
     on(ev, cb) { (this.handlers[ev] = this.handlers[ev] || []).push(cb); }
     _emit(ev, d) { (this.handlers[ev] || []).forEach((cb) => cb(d)); }
     viewUrl() { return "mock"; }
@@ -142,6 +153,35 @@
           { target: "10.10.0.12", name: "PRES-3", lastConnected: new Date(Date.now() - 86400e3 * 9).toISOString(), via: "direct" },
         ];
         case "history.remove": return {};
+        case "share.getState": return this._clone(this.share);
+        case "share.start": {
+          if (this.share.state === "running" || this.share.state === "starting") return this._clone(this.share);
+          clearTimeout(this._shareTimer);
+          if (this.cfMissing) {
+            this._shareSet({ state: "missing", publicUrl: null, localPort: null, lastError: null,
+              installHint: "cloudflared bulunamadı. Cloudflare'in resmi indirme sayfasından Windows için \"cloudflared-windows-amd64.exe\" dosyasını indirip adını \"cloudflared.exe\" yapın ve uygulama klasörüne ya da %LOCALAPPDATA%\\TME-Kontrol\\ klasörüne koyun (veya PATH'teki bir klasöre kurun). Uygulama bu aracı kendisi indirmez.",
+              installUrl: "https://github.com/cloudflare/cloudflared/releases/latest" });
+            return this._clone(this.share);
+          }
+          this._shareSet({ state: "starting", publicUrl: null, lastError: null, installHint: null, installUrl: null, localPort: 52417 });
+          this._shareTimer = setTimeout(() => this._shareSet({ state: "running",
+            publicUrl: this.share.persistent ? this.share.persistentUrl : "https://sakin-nehir-ornek-tepe.trycloudflare.com" }), 2200);
+          return this._clone(this.share);
+        }
+        case "share.stop":
+          clearTimeout(this._shareTimer);
+          this._shareSet({ state: "stopped", publicUrl: null, localPort: null, lastError: null, installHint: null, installUrl: null });
+          return this._clone(this.share);
+        case "share.setPersistent": {
+          // Önizleme token'ı saklamaz; yalnız adresi ve "ayarlı" bilgisini tutar (gerçek backend DPAPI ile şifreler).
+          if (!a.token && !this.share.persistent) throw new Error("Tünel token'ı gerekli.");
+          if (!/^https:\/\/[^\s/]+/i.test(a.publicUrl || "")) throw new Error("Genel adres https:// ile başlayan tam bir adres olmalı.");
+          this._shareSet({ persistent: true, persistentUrl: a.publicUrl.replace(/\/+$/, "") });
+          return this._clone(this.share);
+        }
+        case "share.clearPersistent":
+          this._shareSet({ persistent: false, persistentUrl: null });
+          return this._clone(this.share);
         case "client.connect": return this._connect(a);
         case "client.cancel": {
           const hit = Object.entries(this.attempts || {}).filter(([id, x]) => a.connectId ? id === a.connectId : x.target === a.target);
@@ -234,7 +274,8 @@
     }
     _connect(a) {
       const target = a.target, tmp = "tmp" + Date.now(), cid = a.connectId || tmp;
-      const st = (state, extra) => this._emit("session.state", { sessionId: tmp, target, via: a.mode === "relay" ? "relay" : "direct", state, ...extra });
+      const via = a.mode === "tunnel" || isTunnelTarget(target) ? "tunnel" : a.mode === "relay" ? "relay" : "direct";
+      const st = (state, extra) => this._emit("session.state", { sessionId: tmp, target, via, state, ...extra });
       const timers = [];
       const later = (ms, fn) => timers.push(setTimeout(fn, ms));
       this.attempts = this.attempts || {};
@@ -247,6 +288,10 @@
           st("failed", { error: "Bağlantı denemesi iptal edildi." }); reject(new Error("Bağlantı denemesi iptal edildi."));
         } };
         st("connecting");
+        if (via === "tunnel" && /kapal|closed|yok/i.test(target)) {
+          later(1300, () => { const m = "Bağlantı adresine ulaşılamadı. Adresi kontrol edin; tünel kapalı olabilir."; st("failed", { error: m }); reject(new Error(m)); });
+          return;
+        }
         later(500, () => st("handshake"));
         if (target.replace(/\D/g, "") === "000000000") {
           later(1100, () => { st("failed", { error: "Hedef bulunamadı (relay: kimlik kayıtlı değil)" }); reject(new Error("Hedef bulunamadı")); });
@@ -258,7 +303,7 @@
           const peer = this.peers.find((p) => p.id === target.replace(/\D/g, "") || p.address === target);
           this._emit("session.state", {
             sessionId: sid, target, remoteName: peer ? peer.name : "ATOLYE-PC", os: "Windows 11 Pro 23H2",
-            state: "connected", via: a.mode === "relay" ? "relay" : "direct",
+            state: "connected", via,
             perms: { view: true, input: true, tunnel: true, serial: true, ether: true, usb: true },
             monitors: [{ index: 0, name: "DISPLAY1", x: 0, y: 0, w: 1920, h: 1080, primary: true },
                        { index: 1, name: "DISPLAY2", x: 1920, y: 0, w: 1280, h: 1024, primary: false }],
@@ -269,7 +314,9 @@
       });
     }
     simulateIncoming() {
-      const req = this._lastReq = { requestId: "r" + Date.now(), remoteName: "SERVIS-LAPTOP", remoteAddress: "85.104.22.17", via: "relay", permissions: this._clone(this.host.settings.defaultPerms) };
+      // Genel adres açıksa istek tünelden gelir (adres, Cloudflare'in ilettiği istemci IP'si).
+      const viaTunnel = this.share.state === "running";
+      const req = this._lastReq = { requestId: "r" + Date.now(), remoteName: viaTunnel ? "176.88.140.23" : "SERVIS-LAPTOP", remoteAddress: viaTunnel ? "176.88.140.23" : "85.104.22.17", via: viaTunnel ? "tunnel" : "relay", permissions: this._clone(this.host.settings.defaultPerms) };
       this._emit("host.incoming", req);
       // Gerçek host gibi: 60 sn içinde yanıt yoksa istek düşer.
       this._later(this.approvalMs || 60000, () => { if (!req.answered) (req.answered = true) && this._emit("host.incoming.cancelled", { requestId: req.requestId }); });
@@ -346,7 +393,8 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const icon = (id, cls = "ico") => `<svg class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
   const fmtId = (id) => { const d = String(id || "").replace(/\D/g, ""); return d.length === 9 ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}` : (id || "— — —"); };
-  const fmtTarget = (t) => /^\d[\d\s]{8,}$/.test(String(t || "").trim()) ? fmtId(t) : (t || "");
+  const fmtTarget = (t) => /^\d[\d\s]{8,}$/.test(String(t || "").trim()) ? fmtId(t)
+    : isTunnelTarget(t) ? String(t).trim().replace(/^(https?|wss?):\/\//i, "").replace(/\/+$/, "") : (t || "");
   function fmtBytes(n) { n = n || 0; if (n < 1024) return n + " B"; if (n < 1048576) return (n / 1024).toFixed(1) + " KB"; if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB"; return (n / 1073741824).toFixed(2) + " GB"; }
   function fmtDur(ms) { const s = Math.max(0, ms / 1000 | 0); const p = (n) => String(n).padStart(2, "0"); return `${p(s / 3600 | 0)}:${p((s % 3600) / 60 | 0)}:${p(s % 60)}`; }
   function fmtAgo(iso) {
@@ -354,7 +402,8 @@
     if (isNaN(s)) return "—"; if (s < 45) return "şimdi"; if (s < 3600) return Math.round(s / 60) + " dk önce";
     if (s < 86400) return Math.round(s / 3600) + " sa önce"; return Math.round(s / 86400) + " gün önce";
   }
-  const viaText = (v) => (v === "relay" ? "Relay" : v === "direct" ? "Doğrudan" : v || "—");
+  const viaText = (v) => (v === "relay" ? "Relay" : v === "direct" ? "Doğrudan" : v === "tunnel" ? "Tünel" : v || "—");
+  const viaIcon = (v) => (v === "relay" ? "i-relay" : v === "tunnel" ? "i-cloud" : "i-direct");
 
   function toast(text, kind = "info") {
     const el = document.createElement("div");
@@ -527,6 +576,75 @@
   $("#copyPass").addEventListener("click", () => copy(state.host?.password || "", "Parola"));
 
   // ======================================================================
+  // Bağlantı bağlantısı (genel adres) — host sahibi açar, adresi kendisi iletir
+  // ======================================================================
+  let share = { state: "stopped" };
+  const SHARE_STATUS = {
+    stopped: ["", "Kapalı"], starting: ["busy", "Hazırlanıyor"], running: ["ok", "Açık"],
+    missing: ["warn", "cloudflared yok"], error: ["err", "Açılamadı"],
+  };
+  function renderShare(s) {
+    if (!s || !s.state) return;
+    const prevUrl = share.publicUrl;
+    share = s;
+    const known = !!SHARE_STATUS[s.state];
+    $("#share").dataset.state = known ? s.state : "error";
+    const [cls, txt] = SHARE_STATUS[known ? s.state : "error"];
+    $("#shareStatus").innerHTML = `<span class="dot ${cls}"></span><span>${txt}</span>`;
+    $("#shareStart").disabled = false;
+
+    const url = $("#shareUrl");
+    if (s.state === "running" && s.publicUrl) {
+      url.textContent = s.publicUrl;
+      if (s.publicUrl !== prevUrl && !Mo.reduced) { url.classList.remove("reveal"); void url.offsetWidth; url.classList.add("reveal"); }
+    }
+    $("#shareHint").textContent = (s.installHint || "").replace(/^cloudflared bulunamadı\.\s*/i, ""); // başlık zaten söylüyor
+    $("#shareInstallUrl").textContent = s.installUrl || "";
+    $("#shareError").textContent = s.lastError || "Bağlantı açılamadı.";
+    $("#shareLead").innerHTML = s.persistent && s.persistentUrl
+      ? `Kalıcı tünel ayarlı: <span class="num">${esc(s.persistentUrl)}</span>. Açınca bu sabit adres kullanılır.`
+      : "Farklı bir ağdaki birine geçici bir adres verin. Adresi karşı tarafa siz iletirsiniz.";
+
+    // Kalıcı tünel alanları: token asla geri gelmez; yalnız "kayıtlı" bilgisi.
+    $("#persistClear").hidden = !s.persistent;
+    $("#persistToken").placeholder = s.persistent ? "•••••••• kayıtlı · değiştirmek için yeni token yazın" : "eyJh…";
+    if (document.activeElement !== $("#persistUrl")) $("#persistUrl").value = s.persistentUrl || "";
+    $("#shareRoute").textContent = `http://127.0.0.1:${s.persistentPort || 47811}`;
+
+    // Host ekranı göstergesi (kapatılamaz): paylaşım açıkken/açılırken her ekranda görünür.
+    const on = s.state === "running" || s.state === "starting";
+    $("#shareBand").hidden = !on;
+    $("#shareBandUrl").textContent = s.state === "running" ? (s.publicUrl || "") : "adres hazırlanıyor…";
+  }
+  function shareCall(cmd, args) { return call(cmd, args).then((s) => { renderShare(s); return s; }); }
+  function startShare() {
+    $("#shareStart").disabled = true;
+    shareCall("share.start").then((s) => { if (s.state === "missing") toast("cloudflared bulunamadı", "warn"); })
+      .catch(() => { $("#shareStart").disabled = false; });
+  }
+  $("#shareStart").addEventListener("click", startShare);
+  $("#shareRetry").addEventListener("click", startShare);
+  $("#shareRetry2").addEventListener("click", startShare);
+  const stopShare = () => shareCall("share.stop").then(() => toast("Genel bağlantı kapatıldı", "info")).catch(() => {});
+  $("#shareStop").addEventListener("click", stopShare);
+  $("#shareCancel").addEventListener("click", stopShare);
+  $("#shareCopy").addEventListener("click", () => copy(share.publicUrl || "", "Adres"));
+  $("#shareUrl").addEventListener("click", () => { const r = document.createRange(); r.selectNodeContents($("#shareUrl")); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); });
+  $("#shareCopyInstall").addEventListener("click", () => copy(share.installUrl || "", "İndirme bağlantısı"));
+  $("#shareBandGo").addEventListener("click", () => {
+    hideSession(); showView("host");
+    setTimeout(() => $("#share").scrollIntoView({ block: "center", behavior: Mo.reduced ? "auto" : "smooth" }), 60);
+  });
+  $("#persistForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const tokenIn = $("#persistToken");
+    shareCall("share.setPersistent", { token: tokenIn.value.trim(), publicUrl: $("#persistUrl").value.trim() })
+      .then(() => { tokenIn.value = ""; toast("Kalıcı tünel kaydedildi", "success"); }).catch(() => {});
+  });
+  $("#persistClear").addEventListener("click", () => shareCall("share.clearPersistent")
+    .then(() => { $("#persistToken").value = ""; $("#persistUrl").value = ""; toast("Kalıcı tünel kaldırıldı", "info"); }).catch(() => {}));
+
+  // ======================================================================
   // Keşif ve geçmiş (çipler)
   // ======================================================================
   function renderDiscovery(peers) {
@@ -549,7 +667,7 @@
     const h = state.history.slice(0, 8);
     Mo.paintList($("#historyList"), h.length ? h.map((x) => `
       <li class="chip has-x" title="${esc(viaText(x.via))} · ${esc(fmtAgo(x.lastConnected || (x.t && new Date(x.t).toISOString())))}">
-        <button class="chip-main" type="button" data-target="${esc(x.target)}">${icon(x.via === "relay" ? "i-relay" : "i-clock")}<b>${esc(x.name || fmtTarget(x.target))}</b><small>${esc(fmtTarget(x.target))}</small></button>
+        <button class="chip-main" type="button" data-target="${esc(x.target)}">${icon(x.via === "relay" ? "i-relay" : x.via === "tunnel" ? "i-cloud" : "i-clock")}<b>${esc(x.name || fmtTarget(x.target))}</b><small>${esc(fmtTarget(x.target))}</small></button>
         <button class="x" type="button" data-forget="${esc(x.target)}" aria-label="${esc(x.name || x.target)} kaydını sil" title="Listeden kaldır">${icon("i-x")}</button>
       </li>`).join("") : `<li class="chips-empty">Henüz bağlantı yok.</li>`, h.map((x) => x.target).join("|"));
   }
@@ -569,7 +687,8 @@
       state.history = state.history.filter((x) => x.target !== t); renderHistory(); return;
     }
     const b = e.target.closest("[data-target]"); if (!b) return;
-    $("#connTarget").value = fmtTarget(b.dataset.target); $("#connPass").focus();
+    const t = b.dataset.target;
+    $("#connTarget").value = isTunnelTarget(t) ? t : fmtTarget(t); syncTargetKind(); $("#connPass").focus();
   }
   $("#discoveryList").addEventListener("click", pickTarget);
   $("#historyList").addEventListener("click", pickTarget);
@@ -617,7 +736,29 @@
       const f = d.replace(/(\d{3})(?=\d)/g, "$1 ");
       if (f !== raw) el.value = f;
     }
+    syncTargetKind();
   });
+  // Yapıştırılan bağlantı adresi: boşluklar atılır, kimlik gibi gruplanmaz; kutu adres olarak biçimlenir, yol "Tünel" olur.
+  $("#connTarget").addEventListener("paste", (e) => {
+    const text = ((e.clipboardData || window.clipboardData) && (e.clipboardData || window.clipboardData).getData("text")) || "";
+    if (!isTunnelTarget(text.trim())) return;
+    e.preventDefault();
+    $("#connTarget").value = text.trim();
+    syncTargetKind();
+  });
+  let targetIsUrl = false;
+  function syncTargetKind() {
+    const url = isTunnelTarget($("#connTarget").value);
+    if (url === targetIsUrl) return;
+    targetIsUrl = url;
+    $("#connectForm").classList.toggle("is-url", url);
+    $("#connTag").hidden = !url;
+    $("#linkArt").dataset.via = url ? "tunnel" : "";
+    modeBtn.disabled = url;
+    modeBtn.title = url ? "Bağlantı adresi: Cloudflare tüneli üzerinden bağlanılır" : "";
+    $("#modeLabel").textContent = url ? "Tünel" : ($(".active b", modeMenu) || {}).textContent || "Otomatik";
+    if (url) setMenu(false);
+  }
   $("#connTarget").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#connPass").value ? doConnect() : $("#connPass").focus(); } });
   $("#connPassShow").addEventListener("click", (e) => {
     const inp = $("#connPass"), show = inp.type === "password";
@@ -643,7 +784,7 @@
     $$("#connSteps li").forEach((li, i) => {
       li.className = err ? (i < Math.max(idx, 0) ? "done" : i === Math.max(idx, 0) ? "fail" : "") : (i < idx ? "done" : i === idx ? (step === "connected" ? "done" : "cur") : "");
     });
-    $("#connProgressText").textContent = err ? err : STEP_TEXT[step] || step;
+    $("#connProgressText").textContent = err ? err : (step === "connecting" && state.pending && state.pending.tunnel ? "Bağlantı adresine ulaşılıyor…" : STEP_TEXT[step] || step);
     $("#connCancel").textContent = err ? "Kapat" : "Vazgeç";
     $("#connCancel").hidden = step === "connected" && !err;
     scene.set(err ? "failed" : step);
@@ -659,16 +800,17 @@
   }
   async function doConnect() {
     const target = $("#connTarget").value.trim().replace(/^(\d{3}) (\d{3}) (\d{3})$/, "$1$2$3");
+    const viaTunnel = isTunnelTarget(target);
     const password = $("#connPass").value;
     if (!target) { shake(); toast("Kimlik ya da adres yazın", "warn"); $("#connTarget").focus(); return; }
     if (state.pending) return;
     cancelled.delete(target);
     const connectId = "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-    state.pending = { target, step: "connecting", connectId };
+    state.pending = { target, step: "connecting", connectId, tunnel: viaTunnel };
     setBusy(true, "Bağlanıyor…");
     setStep("connecting");
     try {
-      const r = await bridge.send("client.connect", { target, password, mode: connMode, connectId });
+      const r = await bridge.send("client.connect", { target, password, mode: viaTunnel ? "tunnel" : connMode, connectId });
       const s = r && state.sessions.get(r.sessionId);
       if (s && state.pending) finishPending(s.info);
     } catch (e) {
@@ -791,7 +933,7 @@
   function renderSessionTabs() {
     $("#sTabs").innerHTML = [...state.sessions.values()].map(({ info }) => `
       <button class="s-tab" role="tab" type="button" data-sid="${esc(info.sessionId)}" aria-selected="${info.sessionId === state.active}" tabindex="${info.sessionId === state.active ? 0 : -1}" title="${esc(viaText(info.via))}">
-        ${icon(info.via === "relay" ? "i-relay" : "i-direct")}<span>${esc(info.remoteName || info.target)}</span><small>${esc(fmtTarget(info.target))}</small></button>`).join("");
+        ${icon(viaIcon(info.via))}<span>${esc(info.remoteName || info.target)}</span><small>${esc(fmtTarget(info.target))}</small></button>`).join("");
     sTabsSlider.update();
   }
   $("#sTabs").addEventListener("click", (e) => { const b = e.target.closest("[data-sid]"); if (b && b.dataset.sid !== state.active) showSession(b.dataset.sid); });
@@ -1190,7 +1332,7 @@
     const d = incomingQueue[0]; if (!d) return;
     lastFocus = document.activeElement;
     const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-    $("#inWho").innerHTML = row("Bağlanan", `<b>${esc(d.remoteName || "Bilinmeyen")}</b>`) + row("Adres", `<span class="num">${esc(d.remoteAddress || "—")}</span>`) + row("Yol", esc(viaText(d.via)));
+    $("#inWho").innerHTML = row("Bağlanan", `<b>${esc(d.remoteName || "Bilinmeyen")}</b>`) + row("Adres", `<span class="num">${esc(d.remoteAddress || "—")}</span>`) + row("Yol", d.via === "tunnel" ? `${icon("i-cloud")}<span>Tünel · genel bağlantı adresi</span>` : esc(viaText(d.via)));
     renderPermChecks($("#inPerms"), "ip", d.permissions || (state.host && state.host.settings && state.host.settings.defaultPerms) || { view: true, input: true });
     $("#incoming").hidden = false;
     $("#rejectBtn").focus();
@@ -1256,6 +1398,7 @@
   try { if (localStorage.getItem("tme-drawer") === "1") setPanel(true); } catch {}
   greet(); showKbps();
   bridge.on("host.state", renderHost);
+  bridge.on("share.update", renderShare);
   bridge.on("discovery.update", renderDiscovery);
   bridge.on("toast", (d) => d && toast(d.text, d.kind));
   renderDiscovery([]); renderHistory(); renderSessionNav();
@@ -1267,6 +1410,7 @@
 
   bridge.ready.then(async () => {
     try { renderHost(await bridge.send("host.getState")); } catch {}
+    try { renderShare(await bridge.send("share.getState")); } catch {}
     try { renderDiscovery(await bridge.send("discovery.list")); } catch {}
     loadHistory();
     try {

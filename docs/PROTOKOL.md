@@ -15,6 +15,16 @@ Relay TCP portu varsayılan `47900`. Bağlanan taraf önce tek satır UTF-8 JSON
 
 Controller `ok` aldıktan sonra Bölüm 2 el sıkışması uçtan uca başlar (relay içeriği okuyamaz). Bekleyen bağlantı 15 sn içinde host tarafından kabul edilmezse controller'a `{"ok":false,"err":"timeout"}`.
 
+## 1b. WebSocket taşıma (isteğe bağlı)
+Bölüm 2–4 değişmeden bir WebSocket üzerinden de çalışır; WebSocket yalnız ham bayt borusudur (TCP/relay köprüsünün yerine geçer).
+- Adres: `ws://` veya `wss://` URL (`WsConnector`). Yol serbesttir; alt protokol kullanılmaz.
+- Yalnız **binary** mesaj. Mesaj/parça sınırlarının anlamı yoktur: alıcı tüm binary yükleri sırayla birleştirip bayt akışı olarak okur; boş mesaj akış sonu değildir. Gönderen büyük yazmaları ≤ 64 KiB mesajlara böler. Text mesaj gelirse bağlantı `1003` ile kapatılır.
+- Kapanış: normal WebSocket kapanış el sıkışması (`1000`); kapanış çerçevesi alan taraf okumada akış sonu (0) görür ve kapanışı yanıtlar.
+- Keepalive: iki taraf 20 sn'de bir ping/pong (tünel boşta zaman aşımına karşı).
+- Host tarafı (`WsHostListener`) yalnız `http://127.0.0.1:<port>/` dinler (yönetici izni gerekmez); dışarıya bir tünel (ör. cloudflared) ile açılır. WebSocket olmayan istek `426`.
+- Adresin bilinmesi erişim vermez: her bağlantı Bölüm 2 el sıkışmasından (parola + host onayı) geçer.
+- Kaba kuvvet sınırlaması anahtarı istemci IP'sidir (port içermez). Bağlantı loopback'ten geliyorsa (tünel) sırayla `CF-Connecting-IP`, sonra `X-Forwarded-For`'un en sağdaki geçerli IP'si kullanılır; loopback dışından gelen bağlantıda başlıklar yok sayılır ve soket adresi kullanılır.
+
 ## 2. Güvenli el sıkışma
 Kısaltmalar: `C` controller (istemci), `H` host (sunucu).
 

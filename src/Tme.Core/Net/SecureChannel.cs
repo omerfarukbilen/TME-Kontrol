@@ -117,7 +117,8 @@ public sealed class SecureChannel : IAsyncDisposable
         var clientConfirm = await raw.ReadExactlyAsync(32, ct).ConfigureAwait(false);
 
         // Kaba kuvvet kontrolü
-        string ip = IpOf(options, raw);
+        string endpoint = IpOf(options, raw);
+        string ip = ThrottleKey(endpoint);
         if (options.Throttle.IsLocked(ip))
         {
             await WriteFail(raw, AuthFailReason.Locked, ct).ConfigureAwait(false);
@@ -159,7 +160,7 @@ public sealed class SecureChannel : IAsyncDisposable
         {
             await raw.WriteAsync(new byte[] { Wire.AuthPending }, ct).ConfigureAwait(false);
             await raw.FlushAsync(ct).ConfigureAwait(false);
-            var decision = await options.Authorize(new AuthContext(matched.Value.IsPermanent, ip), ct).ConfigureAwait(false);
+            var decision = await options.Authorize(new AuthContext(matched.Value.IsPermanent, endpoint), ct).ConfigureAwait(false);
             if (decision != AuthDecision.Accept)
             {
                 await WriteFail(raw, AuthFailReason.Rejected, ct).ConfigureAwait(false);
@@ -310,6 +311,13 @@ public sealed class SecureChannel : IAsyncDisposable
     }
 
     private static string IpOf(HostAuthOptions o, Stream raw) => o.HostId.Length > 0 && raw is RemoteEndpointStream res ? res.RemoteEndPoint : "?";
+
+    /// <summary>Sınırlama anahtarı: adresin IP kısmı (kaynak port her bağlantıda değişir, anahtara girmez).
+    /// WS taşımada adres tünel başlığından gelen istemci IP'sidir (WsHostListener.ResolveClientAddress).</summary>
+    internal static string ThrottleKey(string endpoint)
+        => System.Net.IPEndPoint.TryParse(endpoint, out var ep)
+            ? (ep.Address.IsIPv4MappedToIPv6 ? ep.Address.MapToIPv4() : ep.Address).ToString()
+            : endpoint;
 
     private static byte[] Concat(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
     {

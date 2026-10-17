@@ -20,12 +20,15 @@ internal static class Program
         bridge.Start();
 
         using var form = new MainForm(bridge.Url);
-        form.FormClosed += async (_, _) =>
-        {
-            await bridge.DisposeAsync();
-            await controllers.DisposeAsync();
-            await host.DisposeAsync();
-        };
         Application.Run(form);
+
+        // İleti döngüsü bittikten sonra eşzamanlı kapat: FormClosed içindeki async devamlar döngü bitince
+        // çalışmayabilir. host.DisposeAsync cloudflared'ı ve WS dinleyiciyi de kapatır (Job Object ayrıca güvence).
+        Task.Run(async () =>
+        {
+            try { await bridge.DisposeAsync(); } catch { }
+            try { await controllers.DisposeAsync(); } catch { }
+            try { await host.DisposeAsync(); } catch { }
+        }).Wait(TimeSpan.FromSeconds(5));
     }
 }

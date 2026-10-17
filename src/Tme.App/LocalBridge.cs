@@ -68,6 +68,7 @@ public sealed class LocalBridge : IAsyncDisposable
         _host.StateChanged += () => Broadcast(new { @event = "host.state", data = BuildHostState() });
         _host.SessionStarted += _ => Broadcast(new { @event = "host.state", data = BuildHostState() });
         _host.SessionClosed += (_, _) => Broadcast(new { @event = "host.state", data = BuildHostState() });
+        _host.ShareChanged += st => Broadcast(new { @event = "share.update", data = st });
 
         _controllers.SessionState += s => Broadcast(new { @event = "session.state", data = s });
         _controllers.SessionClosed += (id, reason) => Broadcast(new { @event = "session.closed", data = new { sessionId = id, reason } });
@@ -165,6 +166,7 @@ public sealed class LocalBridge : IAsyncDisposable
         try
         {
             await SendJson(client, new { @event = "host.state", data = BuildHostState() }).ConfigureAwait(false);
+            await SendJson(client, new { @event = "share.update", data = _host.GetShareState() }).ConfigureAwait(false);
             var buffer = new byte[64 * 1024];
             var sb = new StringBuilder();
             while (ws.State == WebSocketState.Open && !_cts.IsCancellationRequested)
@@ -228,6 +230,26 @@ public sealed class LocalBridge : IAsyncDisposable
             case "host.kick":
                 _host.Kick(args.GetProperty("sessionId").GetString()!);
                 return new { };
+            case "share.getState":
+                return _host.GetShareState();
+            case "share.start":
+                return await StartShareAsync().ConfigureAwait(false);
+            case "share.stop":
+                return await _host.StopShareAsync().ConfigureAwait(false);
+            case "share.setPersistent":
+                return await SetPersistentTunnelAsync(args).ConfigureAwait(false);
+            case "share.clearPersistent":
+            {
+                lock (_config)
+                {
+                    _config.SetTunnelToken(null);
+                    _config.TunnelPublicUrl = null;
+                    _config.Save();
+                }
+                _host.Settings.TunnelToken = null;
+                _host.Settings.TunnelPublicUrl = null;
+                return await RestartShareIfActiveAsync().ConfigureAwait(false);
+            }
             case "client.connect":
             {
                 string target = args.GetProperty("target").GetString()!;
@@ -315,6 +337,59 @@ public sealed class LocalBridge : IAsyncDisposable
                 if (PeripheralCommands.Handles(cmd)) return await _peripherals.RunAsync(cmd, args, _cts.Token).ConfigureAwait(false);
                 throw new InvalidOperationException($"Bilinmeyen komut: {cmd}");
         }
+    }
+
+    // ---- Bağlantı bağlantısı ----
+
+    /// <summary>
+    /// Paylaşımı başlatır; cloudflared adresi 45 sn'ye kadar sürebildiği için en çok kısa bir süre bekler,
+    /// sonra o anki durumu döner (genelde "starting"); sonrası share.update olaylarıyla gelir.
+    /// </summary>
+    private async Task<ShareState> StartShareAsync()
+    {
+        var task = _host.StartShareAsync(_cts.Token);
+        _ = task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        if (await Task.WhenAny(task, Task.Delay(ShareStartWait)).ConfigureAwait(false) == task) return await task.ConfigureAwait(false);
+        return _host.GetShareState();
+    }
+
+    /// <summary>share.start'ın yanıt vermeden önce en çok bekleyeceği süre.</summary>
+    public TimeSpan ShareStartWait { get; set; } = TimeSpan.FromMilliseconds(1500);
+
+    private async Task<ShareState> SetPersistentTunnelAsync(JsonElement args)
+    {
+        string token = args.TryGetProperty("token", out var tk) && tk.ValueKind == JsonValueKind.String ? tk.GetString()!.Trim() : "";
+        string url = args.TryGetProperty("publicUrl", out var pu) && pu.ValueKind == JsonValueKind.String ? pu.GetString()!.Trim().TrimEnd('/') : "";
+        int? port = args.TryGetProperty("localPort", out var lp) && lp.ValueKind == JsonValueKind.Number ? lp.GetInt32() : null;
+
+        // Token boş gelirse kayıtlı olan korunur (yalnız adres değiştiriliyor).
+        if (token.Length == 0) token = _host.Settings.TunnelToken ?? "";
+        if (token.Length == 0) throw new InvalidOperationException("Tünel token'ı gerekli.");
+        if (token.Any(char.IsWhiteSpace)) throw new InvalidOperationException("Tünel token'ı boşluk içeremez.");
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || string.IsNullOrEmpty(uri.Host))
+            throw new InvalidOperationException("Genel adres https:// ile başlayan tam bir adres olmalı.");
+        if (port is < 1 or > 65535) throw new InvalidOperationException("Yerel port 1–65535 arasında olmalı.");
+
+        lock (_config)
+        {
+            _config.SetTunnelToken(token);
+            _config.TunnelPublicUrl = url;
+            if (port is { } p) _config.TunnelLocalPort = p;
+            _config.Save();
+        }
+        _host.Settings.TunnelToken = token;
+        _host.Settings.TunnelPublicUrl = url;
+        if (port is { } p2) _host.Settings.TunnelLocalPort = p2;
+        return await RestartShareIfActiveAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Tünel ayarı değiştiyse ve paylaşım açıksa yeni ayarla yeniden açar; kapalıysa kapalı kalır.</summary>
+    private async Task<ShareState> RestartShareIfActiveAsync()
+    {
+        var st = _host.GetShareState();
+        if (st.State is not ("running" or "starting")) return st;
+        await _host.StopShareAsync().ConfigureAwait(false);
+        return await StartShareAsync().ConfigureAwait(false);
     }
 
     private ControllerManager.Entry Session(JsonElement args)

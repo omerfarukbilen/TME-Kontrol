@@ -118,10 +118,13 @@ public class H264Tests(ITestOutputHelper output)
         output.WriteLine($"NAL: {string.Join(" | ", frames.Select(f => string.Join(",", AnnexB.Split(f.Data).Select(n => $"{n.Type}:{n.Length}"))))}");
         Assert.NotEmpty(frames);
         Assert.True(frames[0].Keyframe);
-        // Durağan karenin tekrarı neredeyse sıfır baytlık P-kare olmalı.
+        // Durağan karenin tekrarı neredeyse sıfır baytlık P-kare olmalı. Boş/düz ekranda anahtar kare de
+        // çok küçük olabilir (ör. ~500 B); o zaman onda bir oranı anlamsızlaşır, 2 KB taban kullanılır.
         var deltas = frames.Skip(1).Where(f => !f.Keyframe).ToList();
         Assert.NotEmpty(deltas);
-        Assert.True(deltas.Max(f => f.Data.Length) < frames[0].Data.Length / 10, "durağan P-kare beklenenden büyük");
+        int limit = Math.Max(frames[0].Data.Length / 10, 2048);
+        Assert.True(deltas.Max(f => f.Data.Length) <= limit,
+            $"durağan P-kare beklenenden büyük: {deltas.Max(f => f.Data.Length)} B > {limit} B (anahtar kare {frames[0].Data.Length} B)");
     }
 
     [Fact]

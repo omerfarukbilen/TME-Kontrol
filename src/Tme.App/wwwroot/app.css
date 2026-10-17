@@ -214,6 +214,14 @@ kbd { font: 500 11.5px var(--sans); padding: 1px 6px; border: 1px solid var(--li
 .send .ico { width: 18px; height: 18px; stroke-width: 2; }
 .send.busy .ico { animation: nudge 1s var(--ease) infinite; }
 
+/* bağlantı adresi yapıştırıldı: kutu adres olarak biçimlenir */
+.composer-tag { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 2px; font-size: 12px; font-weight: 500; color: var(--accent); animation: fadeUp .25s var(--ease-out); }
+.composer-tag .ico { width: 14px; height: 14px; }
+.composer.is-url .composer-target { font: 450 15.5px/1.3 var(--mono); letter-spacing: 0; }
+.composer.is-url .pill { color: var(--accent); }
+.pill:disabled { cursor: default; }
+.composer.is-url .pill .ico { display: none; }
+
 /* adımlar */
 .progress { margin-top: 14px; padding: 0 6px; animation: fadeUp .3s var(--ease-out); }
 .steps { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; }
@@ -283,6 +291,21 @@ kbd { font: 500 11.5px var(--sans); padding: 1px 6px; border: 1px solid var(--li
 .la-wave { fill: none; stroke: var(--accent); stroke-width: 1.5; opacity: 0; transform-box: fill-box; transform-origin: center; }
 .la-pk { fill: var(--accent); }
 .la-pk.back { fill: var(--text-3); }
+/* tünel (bulut) düğümü */
+.la-cloud { opacity: 0; transform: scale(.4); transform-box: fill-box; transform-origin: center; transition: opacity .3s var(--ease), transform .5s var(--spring); }
+.la-cloud-bg { fill: var(--surface); stroke: var(--line-2); stroke-width: 1; transition: stroke .4s; }
+.la-cloud-glyph { fill: none; color: var(--text-2); stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: color .4s; }
+.link-art[data-via="tunnel"] .la-cloud { opacity: 1; transform: none; }
+.link-art[data-via="tunnel"][data-state="connecting"] .la-cloud-bg,
+.link-art[data-via="tunnel"][data-state="handshake"] .la-cloud-bg { stroke: var(--accent-line); animation: cloudBusy 1.3s ease-in-out infinite; }
+.link-art[data-via="tunnel"][data-state="connecting"] .la-cloud-glyph,
+.link-art[data-via="tunnel"][data-state="handshake"] .la-cloud-glyph,
+.link-art[data-via="tunnel"][data-state="waiting-approval"] .la-cloud-glyph { color: var(--accent); }
+.link-art[data-via="tunnel"][data-state="connected"] .la-cloud-bg { stroke: var(--accent); }
+.link-art[data-via="tunnel"][data-state="connected"] .la-cloud-glyph { color: var(--accent); }
+.link-art[data-via="tunnel"][data-state="failed"] .la-cloud-glyph { color: var(--err); }
+.link-art[data-via="tunnel"][data-state="failed"] .la-cloud-bg { stroke: var(--err); }
+@keyframes cloudBusy { 50% { stroke-width: 2.5; } }
 
 .link-art[data-state="idle"] .la-halo { animation: breathe 4.8s ease-in-out infinite; }
 .link-art[data-state="idle"] .la-right .la-halo { animation-delay: -2.4s; }
@@ -314,6 +337,35 @@ kbd { font: 500 11.5px var(--sans); padding: 1px 6px; border: 1px solid var(--li
 @keyframes snapR { 0% { transform: none; } 100% { transform: translate(7px, 5px) rotate(7deg); } }
 
 /* ---------- Sayfa (Bu bilgisayar, Ayarlar) ---------- */
+/* bağlantı bağlantısı (genel adres) */
+.share { margin-top: 28px; }
+.share-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.share-head .block-title { margin: 0; }
+.share-card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); padding: 18px 20px 14px; }
+.share-pane { display: none; }
+.share[data-state="stopped"] [data-pane="stopped"], .share[data-state="starting"] [data-pane="starting"],
+.share[data-state="running"] [data-pane="running"], .share[data-state="missing"] [data-pane="missing"],
+.share[data-state="error"] [data-pane="error"] { display: grid; gap: 12px; justify-items: start; animation: fadeUp .3s var(--ease-out); }
+.share-lead { margin: 0; color: var(--text-2); }
+.share-lead b { color: var(--text); font-weight: 500; }
+.share-row { display: flex; align-items: baseline; gap: 12px; width: 100%; }
+.share-row .share-lead { flex: 1; }
+.share-wait { position: relative; width: 100%; height: 2px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.share-wait span { position: absolute; inset: 0; background: var(--accent); transform-origin: left; animation: indet 1.5s var(--ease) infinite; }
+.share-url {
+  display: block; width: 100%; padding: 12px 14px; border: 1px solid var(--accent-line); border-radius: var(--r-sm); background: var(--bg);
+  font: 500 19px/1.35 var(--mono); color: var(--text); overflow-wrap: anywhere; user-select: all; cursor: text;
+}
+.share-url.reveal { animation: urlIn .7s var(--ease-out) both; }
+@keyframes urlIn { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+.share-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.share-link { color: var(--text-3); font-size: 12.5px; overflow-wrap: anywhere; }
+.share-safe { display: flex; align-items: flex-start; gap: 8px; margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--text-2); line-height: 1.5; }
+.share-safe .ico { width: 16px; height: 16px; margin-top: 1px; color: var(--ok); }
+.err-text { color: var(--err); overflow-wrap: anywhere; }
+.form.tight { gap: 12px; margin-top: 12px; }
+.form-actions { gap: 8px; }
+
 .page { max-width: 640px; margin: 0 auto; padding: clamp(28px, 7vh, 64px) 32px 56px; }
 .page-title { margin: 0; font: 400 34px/1.15 var(--serif); letter-spacing: -.015em; }
 .page-sub { margin: 8px 0 24px; color: var(--text-2); }
@@ -432,6 +484,10 @@ select.input { padding-right: 8px; }
 .band-btn { flex: none; white-space: nowrap; height: 26px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--accent); background: transparent; color: var(--accent); font-weight: 500; font-size: 12.5px; transition: background-color .15s, color .15s; }
 .band-btn:hover { background: var(--accent); color: var(--accent-ink); }
 .band-host { animation: bandIn .4s var(--ease-out); }
+.band-share { height: 30px; gap: 10px; font-size: 12.5px; background: var(--bg); animation: bandIn .4s var(--ease-out); }
+.band-share .ico { width: 15px; height: 15px; color: var(--accent); }
+.band-share .band-who { font-family: var(--mono); font-size: 12px; }
+.band-share .band-btn { margin-left: auto; height: 22px; }
 .band-perms { display: inline-flex; gap: 6px; color: var(--text-2); }
 .band-perms span + span::before { content: "·"; margin-right: 6px; color: var(--text-3); }
 @keyframes bandIn { from { transform: translateY(-100%); } to { transform: none; } }

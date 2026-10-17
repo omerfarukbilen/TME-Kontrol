@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Tme.Core.Cloudflare;
 using Tme.Core.Sessions;
 
 namespace Tme.App;
@@ -24,6 +25,12 @@ public sealed class AppConfig
     public bool PermSerial { get; set; } = true;
     public bool PermEther { get; set; }   // varsayılan kapalı (açık rıza)
     public bool PermUsb { get; set; }     // varsayılan kapalı (açık rıza)
+
+    // Kalıcı Cloudflare tüneli (isteğe bağlı). Token yalnız DPAPI (CurrentUser) ile şifreli saklanır, düz metin asla.
+    // Paylaşımın açık/kapalı durumu bilerek saklanmaz: her açılışta kapalı başlar.
+    public string? TunnelTokenProtected { get; set; }
+    public string? TunnelPublicUrl { get; set; }
+    public int TunnelLocalPort { get; set; } = HostSettings.DefaultTunnelLocalPort;
 
     /// <summary>Son bağlantılar (history.list): hedef, ad, son zaman, yol. Parola ASLA saklanmaz; en çok 12.</summary>
     public List<HistoryItem> History { get; set; } = new();
@@ -65,7 +72,19 @@ public sealed class AppConfig
         PermanentPassword = PermanentPassword, AllowLanDiscovery = AllowLanDiscovery,
         UseRelay = UseRelay, RelayAddress = RelayAddress,
         DefaultPerms = new Perms(PermView, PermInput, PermTunnel, PermSerial, PermEther, PermUsb),
+        TunnelToken = UnprotectTunnelToken(), TunnelPublicUrl = TunnelPublicUrl, TunnelLocalPort = TunnelLocalPort,
     };
+
+    /// <summary>Kalıcı tünel token'ını şifreleyerek kaydeder (null/boş → siler). Düz metin hiçbir alana yazılmaz.</summary>
+    public void SetTunnelToken(string? token)
+        => TunnelTokenProtected = string.IsNullOrEmpty(token) ? null : SecretProtector.Protect(token);
+
+    /// <summary>Şifreli token'ı çözer; başka kullanıcı/makineden gelmiş ya da bozuksa null.</summary>
+    public string? UnprotectTunnelToken()
+    {
+        if (string.IsNullOrEmpty(TunnelTokenProtected)) return null;
+        try { return SecretProtector.Unprotect(TunnelTokenProtected); } catch { return null; }
+    }
 
     public void FromHostSettings(HostSettings s)
     {
@@ -75,5 +94,6 @@ public sealed class AppConfig
         PermView = s.DefaultPerms.View; PermInput = s.DefaultPerms.Input;
         PermTunnel = s.DefaultPerms.Tunnel; PermSerial = s.DefaultPerms.Serial;
         PermEther = s.DefaultPerms.Ether; PermUsb = s.DefaultPerms.Usb;
+        // Tünel alanları (token dahil) yalnız share.setPersistent / clearPersistent ile değişir.
     }
 }

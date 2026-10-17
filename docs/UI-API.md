@@ -24,7 +24,7 @@ backend → UI: `{"event": "session.state", "data": {...}}`
 | `host.newPassword` | — | `HostState` |
 | `host.respond` | `{requestId, accept, permissions:{view,input,tunnel,serial,ether,usb}}` | `{}` (eksik izin alanı `false`) |
 | `host.kick` | `{sessionId}` | `{}` |
-| `client.connect` | `{target, password, mode:"auto"\|"direct"\|"relay", connectId?}` | `{sessionId}` (bağlanma tamamlanınca; onay bekleme sırasında `session.state` olayları gelir). `connectId`: arayüzün ürettiği deneme kimliği (`client.cancel` için). Başarılı bağlantı son bağlantılara (`history.list`) yazılır |
+| `client.connect` | `{target, password, mode:"auto"\|"direct"\|"relay"\|"tunnel", connectId?}` | `{sessionId}` (bağlanma tamamlanınca; onay bekleme sırasında `session.state` olayları gelir). `connectId`: arayüzün ürettiği deneme kimliği (`client.cancel` için). Başarılı bağlantı son bağlantılara (`history.list`) yazılır |
 | `client.cancel` | `{connectId?, target?}` (en az biri) | `{cancelled: number}` — süren bağlanma denemesini iptal eder ("Vazgeç"): soket kapanır, bekleyen `client.connect` `"Bağlantı denemesi iptal edildi."` hatasıyla döner ve geçici oturum için `session.state {state:"failed"}` gelir. `connectId` varsa yalnız o deneme, yoksa o hedefe giden tüm denemeler. Bitmiş deneme için `cancelled: 0` |
 | `client.disconnect` | `{sessionId}` | `{}` |
 | `client.selectMonitor` | `{sessionId, index}` | `{}` |
@@ -46,7 +46,7 @@ backend → UI: `{"event": "session.state", "data": {...}}`
 | event | data |
 |---|---|
 | `host.state` | `HostState` |
-| `host.incoming` | `{requestId, remoteName, remoteAddress, via:"direct"\|"relay", permissions: Perms}` → UI onay penceresi gösterir; `permissions` = `defaultPerms` (ön seçim) |
+| `host.incoming` | `{requestId, remoteName, remoteAddress, via:"direct"\|"relay"\|"tunnel", permissions: Perms}` → UI onay penceresi gösterir; `permissions` = `defaultPerms` (ön seçim) |
 | `host.incoming.cancelled` | `{requestId}` — istek yanıtlanmadan bitti (onay süresi 60 sn doldu / servis kapandı); UI pencereyi kapatır, kuyruktan çıkarır. Sonraki `host.respond` hata döner |
 | `session.state` | `Session` (her değişimde) |
 | `session.closed` | `{sessionId, reason}` — `reason` Türkçe, kullanıcıya gösterilir: "Karşı taraf oturumu sonlandırdı" (host kesti), "Karşı taraf uygulamayı kapattı", "Karşı taraf oturumu kapattı" (nedensiz bye), "Bağlantı koptu" (bye'sız EOF/ağ hatası), "Bağlantı bozuldu (geçersiz veri)", "Oturum kapatıldı" (yerel `client.disconnect`) |
@@ -82,7 +82,7 @@ type HostSettings = {
 type Session = {
   sessionId: string; target: string; remoteName: string; os?: string;
   state: "connecting" | "handshake" | "waiting-approval" | "connected" | "closed" | "failed";
-  via: "direct" | "relay"; error?: string;
+  via: "direct" | "relay" | "tunnel"; error?: string;
   perms: Perms; monitors: Monitor[]; monitorIndex: number;
 };
 type Monitor = { index: number; name: string; x: number; y: number; w: number; h: number; primary: boolean };
@@ -110,7 +110,7 @@ type Inventory = {
 };
 
 type Discovered = { id: string; name: string; address: string; port: number; lastSeen: string };
-type HistoryItem = { target: string; name: string; lastConnected: string; via: "direct"|"relay" };
+type HistoryItem = { target: string; name: string; lastConnected: string; via: "direct"|"relay"|"tunnel" };
 type AppSettings = { relayAddress: string; theme: "system"|"light"|"dark"; displayName: string };
 ```
 
@@ -259,3 +259,55 @@ type DeviceState = { sessionId: string; devices: Device[]; drivers: Driver[] }; 
   dönerse ya da liste boşsa arayüz `localStorage` (`tme-history`) ile çalışır.
 - Kapanış nedeni: host oturumu kapatırken `{"type":"bye","reason":"kicked"|"shutdown"}`, controller
   `{"type":"bye","reason":"user"}` yollar; controller bunu `session.closed.reason` Türkçe metnine çevirir (§3).
+
+## 7. Bağlantı bağlantısı (genel adres, Cloudflare tüneli)
+
+Kontrol edilen bilgisayarın sahibi "Bu Bilgisayar" sayfasında **Bağlantı bağlantısı oluştur**'a basar. Backend
+yalnız `127.0.0.1`'de bir WebSocket dinleyici (`WsHostListener`) ve `cloudflared` açar, genel `https://` adresi döner.
+Sahibi adresi karşı tarafa kendisi iletir; karşı taraf "Bağlan" kutusuna yapıştırıp parolayı girer, host'ta yine onay
+penceresi çıkar (`host.incoming.via = "tunnel"`). **Adres tek başına erişim vermez.** Ayrıntı: docs/CLOUDFLARE.md.
+
+- Varsayılan **kapalı**; her uygulama açılışında kapalı başlar (durum saklanmaz, otomatik açılmaz).
+- Paylaşım kapalıyken WS dinleyici de kapalıdır. `host.setSettings {enabled:false}` paylaşımı da kapatır;
+  `enabled:false` iken `share.start` hata döner.
+- Uygulama kapanınca / `HostService.DisposeAsync` cloudflared ve dinleyici kapanır (Job Object ayrıca güvence).
+- cloudflared bulunamazsa `state:"missing"`: `installHint` + `installUrl` gösterilir; uygulama **indirmez**.
+
+| cmd | args | result |
+|---|---|---|
+| `share.getState` | — | `ShareState` |
+| `share.start` | — | `ShareState` — en çok ~1,5 sn bekler, sonra o anki durumu döner (genelde `starting`); adres gelince `share.update`. `missing` hemen döner. Açıksa aynı durumu döner |
+| `share.stop` | — | `ShareState` (`stopped`); tünelden açılmış oturumlar kopar |
+| `share.setPersistent` | `{token, publicUrl, localPort?}` | `ShareState` — kalıcı tünel (kendi Cloudflare hesabı). `publicUrl` `https://` olmalı. `token` boşsa kayıtlı token korunur (yalnız adres değişir). Token DPAPI (CurrentUser) ile şifrelenip `config.json → TunnelTokenProtected`'e yazılır, **hiçbir yanıtta/olayda geri dönmez**. Paylaşım açıksa yeni ayarla yeniden açılır |
+| `share.clearPersistent` | — | `ShareState` — token ve adres silinir (sonraki açılış hızlı tünel) |
+
+| event | data |
+|---|---|
+| `share.update` | `ShareState` — her durum değişiminde; ana WebSocket açılınca da bir kez |
+
+```ts
+type ShareState = {
+  state: "stopped" | "starting" | "running" | "missing" | "error";
+  publicUrl: string | null;      // yalnız running'de: https://<ad>.trycloudflare.com ya da kalıcı adres
+  lastError: string | null;      // error'da Türkçe açıklama (token maskeli)
+  installHint: string | null;    // missing'de
+  installUrl: string | null;     // missing'de: https://github.com/cloudflare/cloudflared/releases/latest
+  persistent: boolean;           // kalıcı tünel ayarlı (token kayıtlı)
+  persistentUrl: string | null;  // kalıcı tünelin genel adresi
+  persistentPort: number;        // kalıcı tünelde panelde yönlendirilecek yerel port (http://127.0.0.1:<port>, varsayılan 47811)
+  localPort: number | null;      // açıkken WS dinleyicinin yerel portu (hızlı tünelde rastgele)
+};
+```
+
+### Controller tarafı
+- `client.connect.target` `http://`, `https://`, `ws://`, `wss://` ile başlıyorsa ya da `*.trycloudflare.com` ise
+  (veya `mode:"tunnel"`) tünel yolu kullanılır: `https→wss`, `http→ws`, şemasız ad → `wss://`. Ardından normal
+  güvenli el sıkışma + parola + host onayı. `Session.via = "tunnel"`, geçmişe hedef adres yazılır (parola yazılmaz).
+- Hatalar: tünel/adres hiç yanıt vermezse `"Bağlantı adresine ulaşılamadı. Adresi kontrol edin; tünel kapalı olabilir."`;
+  Cloudflare yanıt verip tünele ulaşamazsa (ör. 530) `"Tünel kapalı olabilir: …"`; biçim hatasında `"Bağlantı adresi geçersiz. …"`.
+- Arayüz: kutu adresi tanır (yapıştırınca kimlik gibi gruplanmaz, eşit aralıklı yazıyla gösterilir), yol menüsü yerine
+  "Tünel" etiketi çıkar, bağlantı çizgisinin ortasında bulut düğümü belirir.
+- Host ekranı: paylaşım açıkken (ya da açılırken) en üstte kapatılamayan "Genel bağlantı açık" göstergesi durur.
+- Mock modu: `share.*` sahte veriyle çalışır (`starting` → ~2 sn → `running` + örnek adres). `index.html?cf=missing`
+  cloudflared yokmuş gibi `missing` durumunu gösterir. Bağlan kutusunda adresinde "kapali" geçen bir tünel adresi
+  "ulaşılamadı" hatasını, diğerleri başarılı bağlantıyı taklit eder; paylaşım açıkken "Gelen isteği dene" isteği tünelden gelir.

@@ -46,6 +46,7 @@
   <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5.5M6.5 11L12 5.5 17.5 11"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7.2 18.5h10.3a3.9 3.9 0 0 0 .5-7.77 6 6 0 0 0-11.5-1.4A4.6 4.6 0 0 0 7.2 18.5z"/></symbol>
   <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.2"/><path d="M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol>
 </svg>
 
@@ -57,6 +58,14 @@
   <span class="band-use" id="hostBandUse" hidden></span>
   <span class="band-time num" id="hostBandTime">00:00:00</span>
   <button class="band-btn" id="hostBandKick" type="button">Tümünü sonlandır</button>
+</div>
+
+<!-- GENEL BAĞLANTI GÖSTERGESİ: bağlantı bağlantısı açıkken sabit görünür, kapatılamaz (yalnız paylaşım kapatılınca gider). -->
+<div class="band band-share" id="shareBand" role="status" hidden>
+  <svg class="ico" aria-hidden="true"><use href="#i-cloud"/></svg>
+  <strong>Genel bağlantı açık</strong>
+  <span class="band-who num" id="shareBandUrl"></span>
+  <button class="band-btn" id="shareBandGo" type="button">Yönet</button>
 </div>
 
 <div class="app" id="app">
@@ -127,14 +136,22 @@
               </g>
               <circle class="la-wave" cx="240" cy="66" r="10"/>
               <g id="laPackets"></g>
+              <!-- tünel düğümü: hedef bir bağlantı adresiyse yol bulut üzerinden geçer -->
+              <g transform="translate(240 66)">
+                <g class="la-cloud">
+                  <circle class="la-cloud-bg" r="17"/>
+                  <use class="la-cloud-glyph" href="#i-cloud" x="-11" y="-11.5" width="22" height="22"/>
+                </g>
+              </g>
             </svg>
           </div>
 
           <h2 class="greet" id="greet">Merhaba</h2>
 
           <form class="composer" id="connectForm" autocomplete="off" novalidate>
-            <label class="sr" for="connTarget">Kimlik veya adres</label>
-            <input id="connTarget" class="composer-target" spellcheck="false" placeholder="Kimlik, IP ya da ad:port" />
+            <span class="composer-tag" id="connTag" hidden><svg class="ico" aria-hidden="true"><use href="#i-cloud"/></svg>Bağlantı adresi · tünel üzerinden</span>
+            <label class="sr" for="connTarget">Kimlik, adres ya da bağlantı adresi</label>
+            <input id="connTarget" class="composer-target" spellcheck="false" placeholder="Kimlik, IP ya da bağlantı adresi" />
             <div class="composer-row">
               <span class="pass">
                 <svg class="ico"><use href="#i-lock"/></svg>
@@ -214,6 +231,58 @@
               <span class="status" id="hostStatus"><span class="dot"></span><span>—</span></span>
             </div>
           </div>
+
+          <section class="share" id="share" data-state="stopped" aria-labelledby="shareTitle">
+            <div class="share-head">
+              <h3 class="block-title" id="shareTitle">Uzaktan bağlantı bağlantısı</h3>
+              <span class="status" id="shareStatus"><span class="dot"></span><span>Kapalı</span></span>
+            </div>
+            <div class="share-card">
+              <div class="share-pane" data-pane="stopped">
+                <p class="share-lead" id="shareLead">Farklı bir ağdaki birine geçici bir adres verin. Adresi karşı tarafa siz iletirsiniz.</p>
+                <button class="btn" id="shareStart" type="button"><svg class="ico"><use href="#i-cloud"/></svg>Bağlantı bağlantısı oluştur</button>
+              </div>
+              <div class="share-pane" data-pane="starting">
+                <div class="share-wait" aria-hidden="true"><span></span></div>
+                <div class="share-row"><p class="share-lead">Bağlantı hazırlanıyor… Cloudflare'den adres alınıyor.</p><button class="text-btn" id="shareCancel" type="button">Vazgeç</button></div>
+              </div>
+              <div class="share-pane" data-pane="running">
+                <span class="cap">Bağlantı adresi</span>
+                <output class="share-url" id="shareUrl" title="Seçip kopyalayabilirsiniz"></output>
+                <div class="share-actions">
+                  <button class="btn primary" id="shareCopy" type="button"><svg class="ico"><use href="#i-copy"/></svg>Kopyala</button>
+                  <button class="btn quiet-danger" id="shareStop" type="button">Kapat</button>
+                </div>
+                <p class="note">Adresi bağlanacak kişiye siz gönderin; o da “Bağlan” ekranındaki kutuya yapıştırır. İşiniz bitince kapatın.</p>
+              </div>
+              <div class="share-pane" data-pane="missing">
+                <p class="share-lead"><b>cloudflared bu bilgisayarda bulunamadı.</b></p>
+                <p class="note" id="shareHint"></p>
+                <span class="share-link num" id="shareInstallUrl"></span>
+                <div class="share-actions">
+                  <button class="btn" id="shareCopyInstall" type="button"><svg class="ico"><use href="#i-link"/></svg>Bağlantıyı kopyala</button>
+                  <button class="btn" id="shareRetry" type="button">Tekrar dene</button>
+                </div>
+              </div>
+              <div class="share-pane" data-pane="error">
+                <p class="share-lead err-text" id="shareError">Bağlantı açılamadı.</p>
+                <div class="share-actions"><button class="btn" id="shareRetry2" type="button">Tekrar dene</button></div>
+              </div>
+              <p class="share-safe"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg><span>Bu adres tek başına erişim vermez. Bağlananın parolayı girmesi ve sizin onay vermeniz gerekir.</span></p>
+            </div>
+            <details class="more" id="shareMore">
+              <summary><svg class="ico"><use href="#i-chev"/></svg>Gelişmiş · kalıcı tünel</summary>
+              <div class="more-body">
+                <h4 class="sub-title">Kalıcı tünel (kendi Cloudflare hesabınız)</h4>
+                <p class="note">Sabit adres için Cloudflare panelinde bir tünel oluşturun, genel adı <span class="num" id="shareRoute">http://127.0.0.1:47811</span> adresine yönlendirin, token'ı ve genel adresi buraya girin. Token bu bilgisayarda şifreli saklanır ve bir daha gösterilmez.</p>
+                <form class="form tight" id="persistForm" novalidate autocomplete="off">
+                  <label class="field"><span class="field-label">Tünel token'ı</span><input class="input num" id="persistToken" type="password" spellcheck="false" placeholder="eyJh…" /></label>
+                  <label class="field"><span class="field-label">Genel adres</span><input class="input num" id="persistUrl" spellcheck="false" placeholder="https://uzak.alanadiniz.com" /></label>
+                  <div class="form-actions"><button class="btn" id="persistClear" type="button" hidden>Kaldır</button><button class="btn primary" type="submit">Kaydet</button></div>
+                </form>
+              </div>
+            </details>
+          </section>
 
           <div class="block" id="hostSessBox" hidden>
             <h3 class="block-title">Bağlı olanlar <span class="muted" id="hostSessMeta">0</span></h3>

@@ -259,11 +259,13 @@ public class ConsentFlowTests
         }
     }
 
-    private sealed class UiSocket : IAsyncDisposable
+    internal sealed class UiSocket : IAsyncDisposable
     {
         private readonly ClientWebSocket _ws = new();
         private readonly Channel<JsonElement> _inbox = Channel.CreateUnbounded<JsonElement>();
         private readonly List<JsonElement> _seen = new();
+        /// <summary>Gelen tüm ham mesajlar (sızıntı kontrolleri için).</summary>
+        public System.Collections.Concurrent.ConcurrentQueue<string> Raw { get; } = new();
         private int _seq;
         private Task? _rx;
 
@@ -287,6 +289,7 @@ public class ConsentFlowTests
                     if (r.MessageType == WebSocketMessageType.Close) break;
                     sb.Append(Encoding.UTF8.GetString(buf, 0, r.Count));
                     if (!r.EndOfMessage) continue;
+                    Raw.Enqueue(sb.ToString());
                     _inbox.Writer.TryWrite(JsonSerializer.Deserialize<JsonElement>(sb.ToString()));
                     sb.Clear();
                 }

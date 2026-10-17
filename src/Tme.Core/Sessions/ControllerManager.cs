@@ -92,17 +92,23 @@ public sealed class ControllerManager : IAsyncDisposable
     private async Task<string> ConnectCoreAsync(string target, string password, string mode, CancellationToken ct, CancellationToken cancel)
     {
         string digits = new(target.Where(char.IsDigit).ToArray());
-        bool useRelay = mode == "relay" || (mode == "auto" && digits.Length == 9 && !target.Contains('.'));
+        bool useTunnel = mode == "tunnel" || IsTunnelTarget(target);
+        bool useRelay = !useTunnel && (mode == "relay" || (mode == "auto" && digits.Length == 9 && !target.Contains('.')));
         bool UserCancelled() => cancel.IsCancellationRequested && !ct.IsCancellationRequested;
 
         // Geçici sessionId (el sıkışma ilerlemesi için)
         string tempId = Guid.NewGuid().ToString("N")[..12];
-        string via = useRelay ? "relay" : "direct";
+        string via = useTunnel ? "tunnel" : useRelay ? "relay" : "direct";
+        if (useTunnel) EmitState(tempId, target, via, "connecting", null, null);
 
         Stream raw;
         try
         {
-            if (useRelay)
+            if (useTunnel)
+            {
+                raw = await ConnectTunnelAsync(target, cancel).ConfigureAwait(false);
+            }
+            else if (useRelay)
             {
                 if (string.IsNullOrWhiteSpace(RelayAddress)) throw new InvalidOperationException("Relay adresi ayarlı değil.");
                 raw = await RelayConnector.ConnectAsync(RelayAddress, digits, cancel).ConfigureAwait(false);
@@ -116,6 +122,11 @@ public sealed class ControllerManager : IAsyncDisposable
         {
             EmitState(tempId, target, via, "failed", CancelledMessage, null);
             throw new OperationCanceledException(CancelledMessage);
+        }
+        catch (Exception ex) when (useTunnel && !ct.IsCancellationRequested)
+        {
+            EmitState(tempId, target, via, "failed", ex.Message, null);
+            throw;
         }
 
         EmitState(tempId, target, via, "handshake", null, null);
@@ -180,6 +191,47 @@ public sealed class ControllerManager : IAsyncDisposable
         // tempId kapandı; gerçek session.state yayınla
         EmitEntry(entry, session.SessionId);
         return session.SessionId;
+    }
+
+    // ---- Tünel (bağlantı bağlantısı) hedefleri ----
+
+    /// <summary>Hedef bir genel bağlantı adresi mi: http(s)://, ws(s):// ya da *.trycloudflare.com.</summary>
+    public static bool IsTunnelTarget(string target)
+    {
+        var t = (target ?? "").Trim();
+        if (t.Length == 0) return false;
+        foreach (var scheme in new[] { "http://", "https://", "ws://", "wss://" })
+            if (t.StartsWith(scheme, StringComparison.OrdinalIgnoreCase)) return true;
+        string host = t.Split('/', 2)[0].Split(':')[0];
+        return host.EndsWith(".trycloudflare.com", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Bağlantı adresini WebSocket adresine çevirir: https→wss, http→ws; şemasız ad → wss.</summary>
+    public static string ToWebSocketUrl(string target)
+    {
+        var t = target.Trim();
+        if (t.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) t = "wss://" + t[8..];
+        else if (t.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) t = "ws://" + t[7..];
+        else if (!WsConnector.IsWsUrl(t)) t = "wss://" + t;
+        if (!Uri.TryCreate(t, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host) || uri.Host.Contains(' '))
+            throw new FormatException("Bağlantı adresi geçersiz. Örnek: https://ornek-ad.trycloudflare.com");
+        return uri.ToString();
+    }
+
+    public const string TunnelUnreachableMessage = "Bağlantı adresine ulaşılamadı. Adresi kontrol edin; tünel kapalı olabilir.";
+    public const string TunnelClosedMessage = "Tünel kapalı olabilir: adres yanıt verdi ama karşı bilgisayara ulaşılamadı. Karşı taraftan bağlantı bağlantısını yeniden oluşturmasını isteyin.";
+
+    private static async Task<Stream> ConnectTunnelAsync(string target, CancellationToken ct)
+    {
+        string url = ToWebSocketUrl(target);
+        try { return await WsConnector.ConnectAsync(url, ct).ConfigureAwait(false); }
+        catch (IOException ex) when (!ct.IsCancellationRequested)
+        {
+            // Cloudflare tünel yokken 530/502/404 döner (WebSocket yükseltmesi olmaz); DNS/ağ hatası ise hiç ulaşılamaz.
+            string detail = (ex.InnerException?.Message ?? "") + " " + ex.Message;
+            bool answered = System.Text.RegularExpressions.Regex.IsMatch(detail, @"'(4\d\d|5\d\d)'");
+            throw new IOException(answered ? TunnelClosedMessage : TunnelUnreachableMessage, ex);
+        }
     }
 
     private void OnControl(Entry entry, JsonElement el)
