@@ -156,8 +156,8 @@ public sealed class HostSession : IAsyncDisposable
         try
         {
             await _mux.SendControlAsync(new { type = "bye", reason }).ConfigureAwait(false);
-            // Mux gönderimi kuyruklu; kapatmadan önce yüksek öncelikli bye'ın yazılmasına kısa süre tanı.
-            await Task.Delay(150).ConfigureAwait(false);
+            // Mux gönderimi kuyruklu: kapatmadan önce bye dahil kuyruktakiler kanala yazılsın.
+            await _mux.FlushAsync(Mux.CloseFlushTimeout).ConfigureAwait(false);
         }
         catch { }
         await DisposeAsync().ConfigureAwait(false);

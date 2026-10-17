@@ -319,7 +319,7 @@
       const req = this._lastReq = { requestId: "r" + Date.now(), remoteName: viaTunnel ? "176.88.140.23" : "SERVIS-LAPTOP", remoteAddress: viaTunnel ? "176.88.140.23" : "85.104.22.17", via: viaTunnel ? "tunnel" : "relay", permissions: this._clone(this.host.settings.defaultPerms) };
       this._emit("host.incoming", req);
       // Gerçek host gibi: 60 sn içinde yanıt yoksa istek düşer.
-      this._later(this.approvalMs || 60000, () => { if (!req.answered) (req.answered = true) && this._emit("host.incoming.cancelled", { requestId: req.requestId }); });
+      this._later(this.approvalMs || 60000, () => { if (!req.answered) (req.answered = true) && this._emit("host.incoming.cancelled", { requestId: req.requestId, reason: "timeout" }); });
     }
   }
 
@@ -1318,14 +1318,15 @@
   const incomingQueue = [];
   let lastFocus = null;
   bridge.on("host.incoming", (d) => { incomingQueue.push(d); if ($("#incoming").hidden) nextIncoming(); });
-  // Onay süresi doldu (ya da istek geçersizleşti): pencere açık kalmasın.
+  // Onay süresi doldu / karşı taraf vazgeçti (reason) ya da istek geçersizleşti: pencere açık kalmasın.
   bridge.on("host.incoming.cancelled", (d) => {
     const i = incomingQueue.findIndex((x) => x.requestId === (d && d.requestId)); if (i < 0) return;
     const shown = i === 0 && !$("#incoming").hidden;
     const req = incomingQueue.splice(i, 1)[0];
     if (!shown) return;
     $("#incoming").hidden = true;
-    toast(`Bağlantı isteğinin süresi doldu: ${req.remoteName || req.remoteAddress || "bilinmeyen"}`, "warn");
+    const who = req.remoteName || req.remoteAddress || "bilinmeyen";
+    toast(d.reason === "peer-cancelled" ? `Karşı taraf vazgeçti: ${who}` : `Bağlantı isteğinin süresi doldu: ${who}`, "warn");
     if (incomingQueue.length) nextIncoming(); else lastFocus && lastFocus.focus && lastFocus.focus();
   });
   function nextIncoming() {

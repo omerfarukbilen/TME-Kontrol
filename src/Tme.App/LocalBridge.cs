@@ -64,7 +64,7 @@ public sealed class LocalBridge : IAsyncDisposable
         _ = AcceptLoop();
 
         _host.IncomingRequestRaised += req => Broadcast(new { @event = "host.incoming", data = new { requestId = req.RequestId, remoteName = req.RemoteAddress, remoteAddress = req.RemoteAddress, via = req.Via, permissions = _host.Settings.DefaultPerms } });
-        _host.IncomingRequestCancelled += rid => Broadcast(new { @event = "host.incoming.cancelled", data = new { requestId = rid } });
+        _host.IncomingRequestCancelled += (rid, reason) => Broadcast(new { @event = "host.incoming.cancelled", data = new { requestId = rid, reason } });
         _host.StateChanged += () => Broadcast(new { @event = "host.state", data = BuildHostState() });
         _host.SessionStarted += _ => Broadcast(new { @event = "host.state", data = BuildHostState() });
         _host.SessionClosed += (_, _) => Broadcast(new { @event = "host.state", data = BuildHostState() });

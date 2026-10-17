@@ -101,7 +101,13 @@ public sealed class ControllerSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        try { await _mux.SendControlAsync(new { type = "bye", reason = CloseReasons.User }); } catch { }
+        try
+        {
+            await _mux.SendControlAsync(new { type = "bye", reason = CloseReasons.User });
+            // Kuyruktaki bye kanala yazılmadan soket kapanmasın.
+            await _mux.FlushAsync(Mux.CloseFlushTimeout).ConfigureAwait(false);
+        }
+        catch { }
         try { await Peripherals.DisposeAsync().ConfigureAwait(false); } catch { }
         await Tunnels.DisposeAsync().ConfigureAwait(false);
         await _mux.DisposeAsync().ConfigureAwait(false);

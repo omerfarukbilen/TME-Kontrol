@@ -41,6 +41,59 @@ public class MuxTests
     }
 
     [Fact]
+    public async Task Bye_Always_Reaches_Peer_With_Flush_On_Close()
+    {
+        // Kapanışta bye kuyrukta kalmamalı: FlushAsync sonrası dispose, iki yönde trafik varken bile.
+        for (int round = 0; round < 40; round++)
+        {
+            var (host, controller) = await PairAsync();
+            await using (controller)
+            {
+                var bye = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                controller.ControlReceived += el =>
+                {
+                    if (el.GetProperty("type").GetString() == "bye") bye.TrySetResult(el.GetProperty("reason").GetString()!);
+                };
+                using var stop = new CancellationTokenSource();
+                var frame = new byte[16 * 1024];
+                var flood = Task.Run(async () =>
+                {
+                    try
+                    {
+                        while (!stop.IsCancellationRequested)
+                        {
+                            if (host.PendingNormalBytes < 512 * 1024)
+                                await host.SendAsync(MsgType.VideoFrame, 0, frame, Priority.Normal);
+                            await controller.SendAsync(MsgType.Input, 0, new byte[8], Priority.High);
+                            await Task.Yield();
+                        }
+                    }
+                    catch (ObjectDisposedException) { } // host kapandı
+                });
+                await Task.Delay(20);
+
+                await host.SendControlAsync(new { type = "bye", reason = "kicked" });
+                bool flushed = await host.FlushAsync(Mux.CloseFlushTimeout);
+                await host.DisposeAsync();
+                stop.Cancel();
+                await flood;
+
+                Assert.True(flushed, $"tur {round}: kuyruk boşalmadı");
+                Assert.Equal("kicked", await bye.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Flush_Returns_False_After_Close()
+    {
+        var (host, controller) = await PairAsync();
+        await controller.DisposeAsync();
+        await host.DisposeAsync();
+        Assert.False(await host.FlushAsync(TimeSpan.FromMilliseconds(200)));
+    }
+
+    [Fact]
     public async Task Control_Json_RoundTrip()
     {
         var (host, controller) = await PairAsync();

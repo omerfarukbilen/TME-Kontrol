@@ -100,6 +100,29 @@ public class ConsentFlowTests
         var incoming = await rig.Ui.WaitEventAsync("host.incoming", TimeSpan.FromSeconds(10));
         var cancelled = await rig.Ui.WaitEventAsync("host.incoming.cancelled", TimeSpan.FromSeconds(10));
         Assert.Equal(incoming.GetProperty("requestId").GetString(), cancelled.GetProperty("requestId").GetString());
+        Assert.Equal("timeout", cancelled.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task Controller_Cancel_Closes_Host_Approval_Within_2s()
+    {
+        // Controller "Vazgeç" der → host onay penceresi 60 sn açık kalmaz: peer-cancelled ile kapanır.
+        await using var rig = await Rig.StartAsync(approvalTimeout: TimeSpan.FromSeconds(60));
+
+        await rig.Ui.SendAsync("client.connect", new { target = rig.Target, password = rig.Host.TempPassword, mode = "direct", connectId = "vazgec1" });
+        var incoming = await rig.Ui.WaitEventAsync("host.incoming", TimeSpan.FromSeconds(10));
+
+        var started = DateTime.UtcNow;
+        await rig.Ui.SendAsync("client.cancel", new { connectId = "vazgec1" });
+        var cancelled = await rig.Ui.WaitEventAsync("host.incoming.cancelled", TimeSpan.FromSeconds(2));
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(2));
+        Assert.Equal(incoming.GetProperty("requestId").GetString(), cancelled.GetProperty("requestId").GetString());
+        Assert.Equal("peer-cancelled", cancelled.GetProperty("reason").GetString());
+
+        // Vazgeçilmiş isteğe geç yanıt etkisiz; oturum açılmaz.
+        int late = await rig.Ui.SendAsync("host.respond", new { requestId = incoming.GetProperty("requestId").GetString(), accept = true, permissions = Perms.Default });
+        Assert.False((await rig.Ui.WaitReplyAsync(late, TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean());
+        Assert.Empty(rig.Host.Sessions);
     }
 
     [Fact]
@@ -107,7 +130,7 @@ public class ConsentFlowTests
     {
         await using var rig = await Rig.StartAsync(approvalTimeout: TimeSpan.FromSeconds(1));
         string? cancelledId = null;
-        rig.Host.IncomingRequestCancelled += id => cancelledId = id;
+        rig.Host.IncomingRequestCancelled += (id, _) => cancelledId = id;
 
         int c = await rig.Ui.SendAsync("client.connect", new { target = rig.Target, password = rig.Host.TempPassword, mode = "direct" });
         var incoming = await rig.Ui.WaitEventAsync("host.incoming", TimeSpan.FromSeconds(10));

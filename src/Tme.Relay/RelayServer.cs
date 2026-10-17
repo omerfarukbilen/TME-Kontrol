@@ -124,7 +124,9 @@ public sealed class RelayServer
         TcpClient? dataClient = null;
         try
         {
-            await WriteJsonLocked(host, new { op = "incoming", token }, ct).ConfigureAwait(false);
+            // ip: host'un kaba kuvvet sınırlaması için controller'ın gerçek adresi (§1; eski host'lar alanı yok sayar).
+            string? ip = ClientIp(controllerClient);
+            await WriteJsonLocked(host, ip is null ? new { op = "incoming", token } : (object)new { op = "incoming", token, ip }, ct).ConfigureAwait(false);
             using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             waitCts.CancelAfter(AcceptTimeout);
             try { dataClient = await pending.DataReady.Task.WaitAsync(waitCts.Token).ConfigureAwait(false); }
@@ -199,6 +201,18 @@ public sealed class RelayServer
         await reg.WriteLock.WaitAsync(ct).ConfigureAwait(false);
         try { await WriteJson(reg.Control, o, ct).ConfigureAwait(false); }
         finally { reg.WriteLock.Release(); }
+    }
+
+    /// <summary>Controller soketinin uzak IP'si (IPv4-mapped → IPv4, port yok).</summary>
+    internal static string? ClientIp(TcpClient c)
+    {
+        try
+        {
+            if (c.Client.RemoteEndPoint is not IPEndPoint ep) return null;
+            var a = ep.Address.IsIPv4MappedToIPv6 ? ep.Address.MapToIPv4() : ep.Address;
+            return a.ToString();
+        }
+        catch { return null; }
     }
 
     private static byte[] RandomBytes(int n)

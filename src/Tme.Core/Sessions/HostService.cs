@@ -76,8 +76,9 @@ public sealed class HostService : IAsyncDisposable
     public TimeSpan ApprovalTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
     public event Action<IncomingRequest>? IncomingRequestRaised;
-    /// <summary>Kullanıcı yanıtlamadan biten istek (onay süresi doldu / servis kapandı): requestId. UI onay penceresini kapatır.</summary>
-    public event Action<string>? IncomingRequestCancelled;
+    /// <summary>Kullanıcı yanıtlamadan biten istek: (requestId, reason). reason: "timeout" (onay süresi doldu),
+    /// "peer-cancelled" (controller vazgeçti / bağlantı koptu), "shutdown" (servis kapandı). UI onay penceresini kapatır.</summary>
+    public event Action<string, string>? IncomingRequestCancelled;
     public event Action<HostSession>? SessionStarted;
     public event Action<string, string>? SessionClosed; // (sessionId, reason)
     public event Action? StateChanged;
@@ -319,18 +320,29 @@ public sealed class HostService : IAsyncDisposable
                 }
                 catch (OperationCanceledException)
                 {
+                    // ct: servis kapanışı + karşı tarafın soketi kapandı (SecureChannel onay sırasında izler).
+                    string reason = !ct.IsCancellationRequested ? "timeout"
+                        : _cts.IsCancellationRequested ? "shutdown" : "peer-cancelled";
                     // Önce kaldır: geç gelen host.respond "artık geçerli değil" hatası alsın.
                     _pending.TryRemove(reqId, out _);
-                    if (tcs.TrySetCanceled()) IncomingRequestCancelled?.Invoke(reqId);
+                    if (tcs.TrySetCanceled()) IncomingRequestCancelled?.Invoke(reqId, reason);
                     return AuthDecision.Reject;
                 }
                 finally { _pending.TryRemove(reqId, out _); }
             },
         };
 
+        SecureChannel channel;
+        try { channel = await SecureChannel.AcceptAsServerAsync(raw, opts, _cts.Token).ConfigureAwait(false); }
+        catch (Exception)
+        {
+            // El sıkışma başarısız (parola/ret/kilit/karşı taraf vazgeçti): ham akışı kapat.
+            try { await raw.DisposeAsync().ConfigureAwait(false); } catch { }
+            return;
+        }
+
         try
         {
-            var channel = await SecureChannel.AcceptAsServerAsync(raw, opts, _cts.Token).ConfigureAwait(false);
             var session = new HostSession(channel, chosen, remote);
             session.Closed += (s, reason) =>
             {
@@ -346,7 +358,6 @@ public sealed class HostService : IAsyncDisposable
             SessionStarted?.Invoke(session);
             StateChanged?.Invoke();
         }
-        catch (AuthenticationFailedException) { }
         catch (Exception) { }
     }
 

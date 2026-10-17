@@ -106,6 +106,52 @@ public class SecureChannelTests
     }
 
     [Fact]
+    public async Task Peer_Close_During_Approval_Cancels_Authorize()
+    {
+        // Controller onay beklerken soketi kapatırsa host'un onay beklemesi hemen iptal edilir.
+        var authorizeCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var opts = Opts("pw", authorize: async (_, ct) =>
+        {
+            try { await Task.Delay(TimeSpan.FromSeconds(30), ct); }
+            catch (OperationCanceledException) { authorizeCancelled.TrySetResult(); throw; }
+            return AuthDecision.Accept;
+        });
+        var (c, s) = await TcpPairAsync();
+        var serverTask = SecureChannel.AcceptAsServerAsync(s, opts, default);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var clientCts = new CancellationTokenSource();
+        var clientTask = SecureChannel.ConnectAsClientAsync(c, "pw",
+            p => { if (p == HandshakeProgress.WaitingApproval) waiting.TrySetResult(); }, clientCts.Token);
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        clientCts.Cancel();
+        await c.DisposeAsync(); // "Vazgeç": ControllerManager ham soketi kapatır
+        await authorizeCancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await Assert.ThrowsAnyAsync<Exception>(() => serverTask.WaitAsync(TimeSpan.FromSeconds(2)));
+        try { await clientTask; } catch { }
+    }
+
+    [Fact]
+    public async Task Approval_Probe_Does_Not_Lose_Data()
+    {
+        // Onay sırasındaki 1 baytlık izleme okuması, sonraki kayıtların ilk baytını yutmamalı.
+        var opts = Opts("pw", authorize: async (_, _) => { await Task.Delay(100); return AuthDecision.Accept; });
+        var (c, s) = await TcpPairAsync();
+        var serverTask = SecureChannel.AcceptAsServerAsync(s, opts, default);
+        var clientTask = SecureChannel.ConnectAsClientAsync(c, "pw", null, default);
+        await Task.WhenAll(serverTask, clientTask);
+        await using var server = serverTask.Result;
+        await using var client = clientTask.Result;
+        for (int i = 0; i < 3; i++)
+        {
+            await client.WriteRecordAsync(new byte[] { (byte)i, 42 });
+            var (buf, len) = await server.ReadRecordAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(new byte[] { (byte)i, 42 }, buf.AsSpan(0, len).ToArray());
+            SecureChannel.ReturnBuffer(buf);
+        }
+    }
+
+    [Fact]
     public async Task Tamper_Is_Detected()
     {
         // GCM tag doğrulaması: bozuk kayıt reddedilir.

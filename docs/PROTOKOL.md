@@ -9,11 +9,14 @@ Relay TCP portu varsayılan `47900`. Bağlanan taraf önce tek satır UTF-8 JSON
 |---|---|---|
 | Host kontrol bağlantısı | `{"op":"register","id":"123456789","v":1}` | `{"ok":true}` veya `{"ok":false,"err":"id_in_use"}` |
 | Controller | `{"op":"connect","id":"123456789","v":1}` | Host hazır olunca `{"ok":true}` sonra **ham bayt köprüsü**; yoksa `{"ok":false,"err":"offline"}` |
-| Relay → Host (kontrol hattında) | `{"op":"incoming","token":"<32 hex>"}` | — |
+| Relay → Host (kontrol hattında) | `{"op":"incoming","token":"<32 hex>","ip":"203.0.113.5"}` | — |
 | Host veri bağlantısı (yeni TCP) | `{"op":"accept","token":"<32 hex>","v":1}` | `{"ok":true}` sonra ham bayt köprüsü |
 | Keepalive (iki yön, kontrol hattı) | `{"op":"ping"}` | `{"op":"pong"}` |
 
 Controller `ok` aldıktan sonra Bölüm 2 el sıkışması uçtan uca başlar (relay içeriği okuyamaz). Bekleyen bağlantı 15 sn içinde host tarafından kabul edilmezse controller'a `{"ok":false,"err":"timeout"}`.
+
+`incoming.ip` (geriye uyumlu ek alan): controller'ın relay'e görünen IP'si (port yok, IPv4-mapped adres IPv4'e çevrilir). Host bunu kaba kuvvet sınırlaması anahtarı olarak kullanır (uç nokta etiketi `relay/<ip>`); yalnız noktalı IPv4 veya IPv6 kabul edilir. Eski host'lar alanı yok sayar.
+Alan yoksa ya da geçersizse (eski relay) tüm relay bağlantıları host başına **ortak** bir anahtarı paylaşır (`relay`). Ortak anahtar kilitlenmez (kilit tüm relay kullanıcılarını dışarıda bırakırdı); art arda 5 hatalı paroladan sonra her deneme parola doğrulamasından önce sıraya girer ve bekler: 1 sn, sonra her hatada iki katı (en çok 60 sn). Eşzamanlı denemeler birbirinin ardına dizilir; başarılı giriş ya da 5 dk hatasız geçen süre sayacı sıfırlar. IP anahtarlarında olağan kural geçerlidir: 5 dk içinde 5 hata → 5 dk kilit.
 
 ## 1b. WebSocket taşıma (isteğe bağlı)
 Bölüm 2–4 değişmeden bir WebSocket üzerinden de çalışır; WebSocket yalnız ham bayt borusudur (TCP/relay köprüsünün yerine geçer).
@@ -42,6 +45,7 @@ Kısaltmalar: `C` controller (istemci), `H` host (sunucu).
 6. C sunucu HMAC'ini doğrular. Bundan sonra tüm trafik şifreli kayıtlardır.
 
 > Not: Onay bekleme sırasında H, `AuthResult` göndermeden önce `0x02` (pending, 1 bayt) gönderebilir; C bunu "karşı taraf onay bekliyor" olarak gösterir ve beklemeye devam eder (maks. 60 sn).
+> C bu sürede hiçbir şey göndermez. H, `0x02`'den sonra akışta 1 baytlık bir okuma bekletir: okuma akış sonu (EOF) ya da hata verirse C vazgeçmiştir; H onay beklemesini hemen iptal eder (arayüzde `host.incoming.cancelled`, `reason:"peer-cancelled"`). Okuma bir bayt getirirse bayt saklanır ve kayıt katmanının ilk okumasına verilir (veri kaybolmaz).
 
 ## 3. Şifreli kayıt katmanı
 Her kayıt: `len:u32` (ciphertext+tag uzunluğu) · `ciphertext` · `tag` (16).
@@ -228,3 +232,4 @@ Host → Controller:
 - `{"type":"cursorShape","id":3,"hx":0,"hy":0,"w":32,"h":32,"png":"<base64>"}` — şekil değişince; PNG RGBA,
   `hx,hy` sıcak nokta. Ters çeviren (XOR) imleç pikselleri siyah + beyaz kenarla gelir.
 - `{"type":"bye","reason":"..."}`
+  — `bye` gönderen taraf (her iki yön) soketi kapatmadan önce gönderim kuyruğunu boşaltır (`Mux.FlushAsync`, en çok 1 sn): bye ve ondan önce kuyruğa alınan her şey kanala yazılmış olur.

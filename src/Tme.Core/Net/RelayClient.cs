@@ -34,6 +34,18 @@ internal static class RelayProto
         throw new InvalidDataException("Relay satırı çok uzun.");
     }
 
+    /// <summary>Relay'in incoming.ip alanını doğrular/normalleştirir (IPv4-mapped → IPv4). Geçersizse null.
+    /// Yalnız noktalı IPv4 ya da IPv6 kabul edilir ("1234" gibi sayısal biçimler değil).</summary>
+    public static string? TryNormalizeIp(string? ip)
+    {
+        if (string.IsNullOrEmpty(ip) || ip.Length > 64 || (!ip.Contains('.') && !ip.Contains(':'))) return null;
+        if (!System.Net.IPAddress.TryParse(ip, out var a)) return null;
+        return (a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).ToString();
+    }
+
+    /// <summary>Gelen relay bağlantısının uç nokta etiketi: "relay/&lt;ip&gt;" ya da IP yoksa "relay".</summary>
+    public static string IncomingLabel(string? ip) => TryNormalizeIp(ip) is { } n ? "relay/" + n : "relay";
+
     public static (string Host, int Port) Parse(string relayAddress)
     {
         var (h, p) = DirectConnector.ParseTarget(relayAddress);
@@ -97,7 +109,7 @@ public sealed class RelayHostClient : IAsyncDisposable
 
     public bool IsConnected { get; private set; }
     public event Action<bool>? ConnectionChanged;
-    /// <summary>Gelen bağlantı: el sıkışmaya hazır ham akış + "relay/..." etiketi.</summary>
+    /// <summary>Gelen bağlantı: el sıkışmaya hazır ham akış (uç nokta etiketi "relay/&lt;controller IP&gt;" ya da "relay") + "relay".</summary>
     public Func<Stream, string, Task>? IncomingConnection { get; set; }
 
     public RelayHostClient(string relayAddress, string hostId)
@@ -168,12 +180,14 @@ public sealed class RelayHostClient : IAsyncDisposable
             if (opEl.GetString() == "incoming")
             {
                 string token = msg.GetProperty("token").GetString() ?? "";
-                _ = OpenDataConnection(token, ct);
+                // ip: controller'ın relay'e görünen adresi (yeni relay'ler gönderir; yoksa ortak sınırlama anahtarı).
+                string? ip = msg.TryGetProperty("ip", out var ipEl) && ipEl.ValueKind == JsonValueKind.String ? ipEl.GetString() : null;
+                _ = OpenDataConnection(token, ip, ct);
             }
         }
     }
 
-    private async Task OpenDataConnection(string token, CancellationToken ct)
+    private async Task OpenDataConnection(string token, string? ip, CancellationToken ct)
     {
         TcpClient? data = null;
         try
@@ -192,7 +206,7 @@ public sealed class RelayHostClient : IAsyncDisposable
             // Soket ömrü oturum ömrüne eşit: sahipliği oturuma devret, burada dispose etme.
             var owned = new NetworkStream(data.Client, ownsSocket: true);
             data = null;
-            await handler(new RemoteEndpointStream(owned, $"relay/{token[..Math.Min(8, token.Length)]}"), "relay").ConfigureAwait(false);
+            await handler(new RemoteEndpointStream(owned, RelayProto.IncomingLabel(ip)), "relay").ConfigureAwait(false);
         }
         catch { data?.Dispose(); }
     }

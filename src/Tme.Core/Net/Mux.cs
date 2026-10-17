@@ -20,8 +20,10 @@ public sealed class Mux : IStreamMux, IControlChannel, IAsyncDisposable
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     // Gönderim: üç öncelik kuyruğu + sinyal
-    private readonly ConcurrentQueue<byte[]>[] _sendQueues =
-        [new ConcurrentQueue<byte[]>(), new ConcurrentQueue<byte[]>(), new ConcurrentQueue<byte[]>()];
+    // Kuyruk öğesi: çerçeve ya da FlushAsync işaretçisi (Frame null, Flush dolu).
+    private readonly record struct SendItem(byte[]? Frame, TaskCompletionSource? Flush);
+    private readonly ConcurrentQueue<SendItem>[] _sendQueues =
+        [new ConcurrentQueue<SendItem>(), new ConcurrentQueue<SendItem>(), new ConcurrentQueue<SendItem>()];
     private readonly SemaphoreSlim _sendSignal = new(0);
     private long _pendingNormalBytes;
 
@@ -36,6 +38,9 @@ public sealed class Mux : IStreamMux, IControlChannel, IAsyncDisposable
     public event Action<JsonElement>? ControlReceived;
     public event Action<Exception?>? Closed;
     public Func<StreamTarget, CancellationToken, Task<Stream>>? StreamAcceptHandler { get; set; }
+
+    /// <summary>Oturum kapanışında bye için <see cref="FlushAsync"/> azami beklemesi.</summary>
+    public static readonly TimeSpan CloseFlushTimeout = TimeSpan.FromSeconds(1);
 
     public Task Completion => _completion.Task;
     public double RttMs => _rttMs;
@@ -56,10 +61,36 @@ public sealed class Mux : IStreamMux, IControlChannel, IAsyncDisposable
     }
 
     // ---- Gönderim ----
-    private void Enqueue(Priority prio, byte[] framed)
+    private void Enqueue(Priority prio, byte[] framed) => Enqueue(prio, new SendItem(framed, null));
+
+    private void Enqueue(Priority prio, SendItem item)
     {
-        _sendQueues[(int)prio].Enqueue(framed);
+        _sendQueues[(int)prio].Enqueue(item);
         _sendSignal.Release();
+    }
+
+    /// <summary>
+    /// Bu çağrıdan önce kuyruğa alınmış tüm mesajlar kanala yazılana dek bekler (her öncelik kuyruğuna bir
+    /// işaretçi koyar; kuyruklar FIFO olduğundan işaretçi işlendiğinde öncekiler yazılmıştır).
+    /// Süre dolarsa ya da mux kapanırsa false döner. Kapanışta bye'ın karşıya gitmesi için.
+    /// </summary>
+    public async Task<bool> FlushAsync(TimeSpan timeout)
+    {
+        if (_cts.IsCancellationRequested) return false;
+        var markers = new Task[_sendQueues.Length];
+        try
+        {
+            for (int i = 0; i < _sendQueues.Length; i++)
+            {
+                var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                markers[i] = tcs.Task;
+                Enqueue((Priority)i, new SendItem(null, tcs));
+            }
+        }
+        catch (ObjectDisposedException) { return false; }
+        var all = Task.WhenAll(markers);
+        await Task.WhenAny(all, _completion.Task, Task.Delay(timeout)).ConfigureAwait(false);
+        return all.IsCompletedSuccessfully;
     }
 
     /// <summary>Mux çerçevesi: type(1) + channel(4) + payload.</summary>
@@ -89,12 +120,14 @@ public sealed class Mux : IStreamMux, IControlChannel, IAsyncDisposable
             {
                 await _sendSignal.WaitAsync(_cts.Token).ConfigureAwait(false);
                 // Sinyal başına bir mesaj gönder; önceliğe göre seç.
-                byte[]? frame = null;
-                if (_sendQueues[(int)Priority.High].TryDequeue(out frame)) { }
-                else if (lowSkip < 8 && _sendQueues[(int)Priority.Normal].TryDequeue(out frame)) lowSkip++;
-                else if (_sendQueues[(int)Priority.Low].TryDequeue(out frame)) lowSkip = 0;
-                else if (_sendQueues[(int)Priority.Normal].TryDequeue(out frame)) lowSkip++;
+                SendItem item;
+                if (_sendQueues[(int)Priority.High].TryDequeue(out item)) { }
+                else if (lowSkip < 8 && _sendQueues[(int)Priority.Normal].TryDequeue(out item)) lowSkip++;
+                else if (_sendQueues[(int)Priority.Low].TryDequeue(out item)) lowSkip = 0;
+                else if (_sendQueues[(int)Priority.Normal].TryDequeue(out item)) lowSkip++;
 
+                if (item.Flush is not null) { item.Flush.TrySetResult(); continue; }
+                var frame = item.Frame;
                 if (frame is null) continue;
                 if (frame.Length >= 5 && (frame[0] == (byte)MsgType.VideoFrame || frame[0] == (byte)MsgType.VideoH264))
                     Interlocked.Add(ref _pendingNormalBytes, -frame.Length);

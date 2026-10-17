@@ -159,7 +159,13 @@ public class WsTransportTests
         Assert.Equal("::1", SecureChannel.ThrottleKey("[::1]:5000"));
         Assert.Equal("10.0.0.1", SecureChannel.ThrottleKey("[::ffff:10.0.0.1]:5000"));
         Assert.Equal("203.0.113.7", SecureChannel.ThrottleKey("203.0.113.7"));
-        Assert.Equal("relay/abcd", SecureChannel.ThrottleKey("relay/abcd"));
+        // Relay: etiket controller IP'sini taşıyorsa o IP, taşımıyorsa (eski relay) ortak anahtar.
+        Assert.Equal("203.0.113.9", SecureChannel.ThrottleKey("relay/203.0.113.9"));
+        Assert.Equal("2001:db8::1", SecureChannel.ThrottleKey("relay/2001:db8::1"));
+        Assert.Equal("10.0.0.1", SecureChannel.ThrottleKey("relay/::ffff:10.0.0.1"));
+        Assert.Equal(AuthThrottle.SharedRelayKey, SecureChannel.ThrottleKey("relay"));
+        Assert.Equal(AuthThrottle.SharedRelayKey, SecureChannel.ThrottleKey("relay/abcd"));
+        Assert.Equal(AuthThrottle.SharedRelayKey, SecureChannel.ThrottleKey("relay/12345678")); // sayısal biçim IP sayılmaz
     }
 
     /// <summary>Ham WebSocket ↔ WebSocketStream: istemci ham, sunucu tarafı akış.</summary>

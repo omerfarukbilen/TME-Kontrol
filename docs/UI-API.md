@@ -47,7 +47,7 @@ backend → UI: `{"event": "session.state", "data": {...}}`
 |---|---|
 | `host.state` | `HostState` |
 | `host.incoming` | `{requestId, remoteName, remoteAddress, via:"direct"\|"relay"\|"tunnel", permissions: Perms}` → UI onay penceresi gösterir; `permissions` = `defaultPerms` (ön seçim) |
-| `host.incoming.cancelled` | `{requestId}` — istek yanıtlanmadan bitti (onay süresi 60 sn doldu / servis kapandı); UI pencereyi kapatır, kuyruktan çıkarır. Sonraki `host.respond` hata döner |
+| `host.incoming.cancelled` | `{requestId, reason}` — istek yanıtlanmadan bitti; `reason`: `"timeout"` (onay süresi 60 sn doldu), `"peer-cancelled"` (controller vazgeçti / bağlantısı koptu; UI "Karşı taraf vazgeçti" der), `"shutdown"` (servis kapandı). UI pencereyi kapatır, kuyruktan çıkarır. Sonraki `host.respond` hata döner |
 | `session.state` | `Session` (her değişimde) |
 | `session.closed` | `{sessionId, reason}` — `reason` Türkçe, kullanıcıya gösterilir: "Karşı taraf oturumu sonlandırdı" (host kesti), "Karşı taraf uygulamayı kapattı", "Karşı taraf oturumu kapattı" (nedensiz bye), "Bağlantı koptu" (bye'sız EOF/ağ hatası), "Bağlantı bozuldu (geçersiz veri)", "Oturum kapatıldı" (yerel `client.disconnect`) |
 | `session.stats` | `{sessionId, fps, kbps, rttMs, frameMs}` (saniyede bir) |

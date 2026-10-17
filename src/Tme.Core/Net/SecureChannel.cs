@@ -124,6 +124,9 @@ public sealed class SecureChannel : IAsyncDisposable
             await WriteFail(raw, AuthFailReason.Locked, ct).ConfigureAwait(false);
             throw new AuthenticationFailedException(AuthFailReason.Locked);
         }
+        // Ortak anahtar (IP'si bilinmeyen relay): kilit yok, art arda hatalardan sonra sıralı + artan gecikme.
+        var wait = options.Throttle.ReserveAttempt(ip);
+        if (wait > TimeSpan.Zero) await Task.Delay(wait, ct).ConfigureAwait(false);
 
         // Ortak sır + transcript (parola bağımsız)
         using var peer = Crypto.ImportPublic(clientPub);
@@ -160,7 +163,25 @@ public sealed class SecureChannel : IAsyncDisposable
         {
             await raw.WriteAsync(new byte[] { Wire.AuthPending }, ct).ConfigureAwait(false);
             await raw.FlushAsync(ct).ConfigureAwait(false);
-            var decision = await options.Authorize(new AuthContext(matched.Value.IsPermanent, endpoint), ct).ConfigureAwait(false);
+
+            // Onay beklerken controller veri göndermez (AuthResult bekler). Bekleyen 1 baytlık okuma EOF/hata
+            // verirse karşı taraf vazgeçmiştir → onay beklemesi iptal. Gelen bayt kaybolmaz (PeerProbeStream).
+            var probe = new PeerProbeStream(raw);
+            raw = probe;
+            AuthDecision decision;
+            using (var peerCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                using var reg = probe.OnPeerGone(() => { try { peerCts.Cancel(); } catch (ObjectDisposedException) { } });
+                try
+                {
+                    decision = await options.Authorize(new AuthContext(matched.Value.IsPermanent, endpoint), peerCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (probe.PeerGone && !ct.IsCancellationRequested)
+                {
+                    decision = AuthDecision.Reject;
+                }
+            }
+            if (probe.PeerGone) throw new IOException("Karşı taraf onay beklerken bağlantıyı kapattı.");
             if (decision != AuthDecision.Accept)
             {
                 await WriteFail(raw, AuthFailReason.Rejected, ct).ConfigureAwait(false);
@@ -313,11 +334,17 @@ public sealed class SecureChannel : IAsyncDisposable
     private static string IpOf(HostAuthOptions o, Stream raw) => o.HostId.Length > 0 && raw is RemoteEndpointStream res ? res.RemoteEndPoint : "?";
 
     /// <summary>Sınırlama anahtarı: adresin IP kısmı (kaynak port her bağlantıda değişir, anahtara girmez).
-    /// WS taşımada adres tünel başlığından gelen istemci IP'sidir (WsHostListener.ResolveClientAddress).</summary>
+    /// WS taşımada adres tünel başlığından gelen istemci IP'sidir (WsHostListener.ResolveClientAddress).
+    /// Relay'de etiket "relay/&lt;controller IP&gt;" (relay incoming.ip gönderdiyse) → o IP; IP yoksa (eski relay)
+    /// tüm relay bağlantıları <see cref="AuthThrottle.SharedRelayKey"/> ortak anahtarını paylaşır.</summary>
     internal static string ThrottleKey(string endpoint)
-        => System.Net.IPEndPoint.TryParse(endpoint, out var ep)
+    {
+        if (endpoint == "relay" || endpoint.StartsWith("relay/", StringComparison.Ordinal))
+            return RelayProto.TryNormalizeIp(endpoint.Length > 6 ? endpoint[6..] : null) ?? AuthThrottle.SharedRelayKey;
+        return System.Net.IPEndPoint.TryParse(endpoint, out var ep)
             ? (ep.Address.IsIPv4MappedToIPv6 ? ep.Address.MapToIPv4() : ep.Address).ToString()
             : endpoint;
+    }
 
     private static byte[] Concat(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
     {
@@ -336,6 +363,64 @@ public sealed class SecureChannel : IAsyncDisposable
         _writeLock.Dispose();
         try { await _raw.DisposeAsync().ConfigureAwait(false); } catch { }
     }
+}
+
+/// <summary>
+/// Onay beklerken karşı tarafın kapanışını izleyen sarmalayıcı: kurulunca içteki akışta 1 baytlık okuma başlatır.
+/// Okuma 0 (EOF) ya da hata ile biterse <see cref="PeerGone"/>. Okuma bir bayt getirirse bayt saklanır ve sonraki
+/// ilk okumada döner — akıştan veri kaybolmaz, bekleyen okuma iptal edilmez (WebSocket'te iptal soketi bozardı).
+/// </summary>
+internal sealed class PeerProbeStream : Stream
+{
+    private readonly Stream _inner;
+    private readonly byte[] _one = new byte[1];
+    private readonly CancellationTokenSource _gone = new();
+    private Task<int>? _probe;
+
+    public PeerProbeStream(Stream inner)
+    {
+        _inner = inner;
+        _probe = inner.ReadAsync(_one.AsMemory(0, 1)).AsTask();
+        _probe.ContinueWith(t =>
+        {
+            if (!t.IsCompletedSuccessfully || t.Result == 0)
+                try { _gone.Cancel(); } catch (ObjectDisposedException) { }
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    public bool PeerGone => _gone.IsCancellationRequested;
+
+    /// <summary>Karşı taraf kapanınca (ya da zaten kapanmışsa hemen) çağrılır.</summary>
+    public CancellationTokenRegistration OnPeerGone(Action action) => _gone.Token.Register(action);
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+    {
+        var p = _probe;
+        if (p is null) return await _inner.ReadAsync(buffer, ct).ConfigureAwait(false);
+        if (buffer.IsEmpty) return 0;
+        int n = await p.WaitAsync(ct).ConfigureAwait(false); // iptalde _probe yerinde kalır
+        _probe = null;
+        if (n == 0) return 0;
+        buffer.Span[0] = _one[0];
+        return 1;
+    }
+
+    public override Task<int> ReadAsync(byte[] b, int o, int c, CancellationToken ct) => ReadAsync(b.AsMemory(o, c), ct).AsTask();
+    public override int Read(byte[] b, int o, int c) => ReadAsync(b.AsMemory(o, c)).AsTask().GetAwaiter().GetResult();
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => _inner.CanWrite;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override void Flush() => _inner.Flush();
+    public override Task FlushAsync(CancellationToken ct) => _inner.FlushAsync(ct);
+    public override ValueTask WriteAsync(ReadOnlyMemory<byte> b, CancellationToken ct = default) => _inner.WriteAsync(b, ct);
+    public override Task WriteAsync(byte[] b, int o, int c, CancellationToken ct) => _inner.WriteAsync(b, o, c, ct);
+    public override void Write(byte[] b, int o, int c) => _inner.Write(b, o, c);
+    public override long Seek(long o, SeekOrigin r) => throw new NotSupportedException();
+    public override void SetLength(long v) => throw new NotSupportedException();
+    protected override void Dispose(bool disposing) { if (disposing) { _inner.Dispose(); _gone.Dispose(); } }
+    public override async ValueTask DisposeAsync() { await _inner.DisposeAsync().ConfigureAwait(false); _gone.Dispose(); }
 }
 
 /// <summary>Uzak uç nokta adresini taşıyan akış sarmalayıcı (throttle anahtarı için).</summary>
