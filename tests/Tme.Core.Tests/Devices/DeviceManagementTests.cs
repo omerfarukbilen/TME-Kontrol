@@ -90,6 +90,17 @@ public class DeviceManagementTests
     }
 
     [Fact]
+    public void Real_Detection_Is_Read_Only_And_Does_Not_Throw()
+    {
+        // Yalnız SetupAPI/registry okur; port açmaz, sürücü kurmaz.
+        var list = new SetupApiDeviceSource().Enumerate();
+        Assert.All(list, d => Assert.True(d.Kind is "serial" or "usb"));
+        Assert.Contains(new VirtualComManager().GetDriverStatus().Status, new[] { DriverStatus.Ok, DriverStatus.Missing, DriverStatus.Error, DriverStatus.Outdated });
+        Assert.NotNull(new UsbipWin2Vhci().GetStatus().Status);
+        Assert.NotNull(new UsbipdWinBackend().GetStatus().Status);
+    }
+
+    [Fact]
     public void Inventory_Raises_Changed_Only_On_Change()
     {
         var src = new FakeDeviceSource { Devices = [new HostDevice { DeviceId = "serial:COM3", Kind = "serial", Port = "COM3", Name = "x" }] };

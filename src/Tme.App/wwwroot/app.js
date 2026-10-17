@@ -308,6 +308,8 @@
   const bridge = token ? new WsBridge(token) : new MockBridge();
   const mock = bridge.isMock();
 
+  const Mo = window.Motion || { count: (el, v) => (el.textContent = v ?? "—"), paintList: (el, h) => (el.innerHTML = h), slider: () => ({ update() {} }), linkScene: () => ({ set() {} }), drawIn() {}, reduced: true };
+
   // ======================================================================
   // Yardımcılar
   // ======================================================================
@@ -319,11 +321,10 @@
   function fmtDur(ms) { const s = Math.max(0, ms / 1000 | 0); const p = (n) => String(n).padStart(2, "0"); return `${p(s / 3600 | 0)}:${p((s % 3600) / 60 | 0)}:${p(s % 60)}`; }
   function fmtAgo(iso) {
     if (!iso) return "—"; const s = (Date.now() - new Date(iso).getTime()) / 1000;
-    if (isNaN(s)) return "—"; if (s < 45) return "şimdi"; if (s < 3600) return Math.round(s / 60) + " dk";
-    if (s < 86400) return Math.round(s / 3600) + " sa"; return Math.round(s / 86400) + " gün";
+    if (isNaN(s)) return "—"; if (s < 45) return "şimdi"; if (s < 3600) return Math.round(s / 60) + " dk önce";
+    if (s < 86400) return Math.round(s / 3600) + " sa önce"; return Math.round(s / 86400) + " gün önce";
   }
   const viaText = (v) => (v === "relay" ? "Relay" : v === "direct" ? "Doğrudan" : v || "—");
-  const viaTag = (v) => `<span class="tag">${icon(v === "relay" ? "i-relay" : "i-direct")}${viaText(v)}</span>`;
 
   function toast(text, kind = "info") {
     const el = document.createElement("div");
@@ -336,25 +337,25 @@
 
   // İzinler: tel üzerinde {view,input,tunnel,serial,ether,usb}; arayüzde "USB ve seri" tek anahtar.
   const PERMS = [
-    { k: "view", t: "Ekranı gör", d: "Ekran görüntüsü aktarılır", i: "i-eye" },
-    { k: "input", t: "Klavye ve fare", d: "Girdi gönderebilir", i: "i-cursor" },
-    { k: "tunnel", t: "Tüneller", d: "TCP / UDP / SOCKS yönlendirme", i: "i-tunnel" },
-    { k: "ether", t: "Ağ köprüsü", d: "Ethernet katman 2 erişimi", i: "i-ether" },
-    { k: "devices", t: "USB ve seri", d: "Cihazları kendine bağlayabilir", i: "i-usb" },
+    { k: "view", t: "Ekranı gör", d: "görüntü aktarılır" },
+    { k: "input", t: "Klavye ve fare", d: "girdi gönderebilir" },
+    { k: "tunnel", t: "Tüneller", d: "TCP / UDP / SOCKS" },
+    { k: "ether", t: "Ağ köprüsü", d: "Ethernet katman 2" },
+    { k: "devices", t: "USB ve seri", d: "cihazları kendine bağlar" },
   ];
   const permVal = (p, k) => (k === "devices" ? !!(p && (p.serial || p.usb)) : !!(p && p[k]));
   function renderPermChecks(box, prefix, perms) {
     box.innerHTML = PERMS.map((p) => `
       <label class="check"><input type="checkbox" id="${prefix}-${p.k}" ${permVal(perms, p.k) ? "checked" : ""}>
-        <span class="box">${icon("i-check")}</span>${icon(p.i, "ico ico-k")}
-        <span><b>${p.t}</b><small>${p.d}</small></span></label>`).join("");
+        <span class="box">${icon("i-check")}</span><span><b>${p.t}</b><small>${p.d}</small></span></label>`).join("");
   }
   function readPermChecks(prefix) {
     const v = (k) => !!$(`#${prefix}-${k}`)?.checked;
     return { view: v("view"), input: v("input"), tunnel: v("tunnel"), ether: v("ether"), serial: v("devices"), usb: v("devices") };
   }
   const PERM_SHORT = { view: "Ekran", input: "Girdi", tunnel: "Tünel", ether: "Köprü", devices: "USB/Seri" };
-  const permTags = (p) => PERMS.filter((x) => permVal(p, x.k)).map((x) => `<span class="tag">${PERM_SHORT[x.k]}</span>`).join("") || `<span class="tag">yok</span>`;
+  const permList = (p) => PERMS.filter((x) => permVal(p, x.k)).map((x) => PERM_SHORT[x.k]);
+  const permText = (p) => permList(p).join(" · ") || "izin yok";
 
   // ======================================================================
   // Durum
@@ -363,7 +364,7 @@
     host: null,
     sessions: new Map(),       // sessionId -> { info, openedAt, stats, statsAt, ether, dev, tunnels, inventory }
     active: null,
-    pending: null,             // { target, failed }
+    pending: null,             // { target, step, done }
     history: [], peers: [],
     view: "connect",
   };
@@ -377,11 +378,13 @@
     showView(b.dataset.view);
   }));
   function showView(name) {
+    const same = state.view === name && $("#session").hidden;
     state.view = name;
     hideSession();
     $$(".nav-item").forEach((n) => { const on = n.dataset.view === name; n.classList.toggle("active", on); on ? n.setAttribute("aria-current", "page") : n.removeAttribute("aria-current"); });
-    $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + name));
+    if (!same) $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + name));
     $("#pageTitle").textContent = TITLES[name] || "";
+    $(".main").scrollTop = 0;
   }
   document.addEventListener("keydown", (e) => {
     if (e.altKey && !e.ctrlKey && /^[123]$/.test(e.key) && $("#session").hidden && $("#incoming").hidden) {
@@ -394,6 +397,12 @@
     if (e.ctrlKey && e.shiftKey && (e.key === "P" || e.key === "p")) { e.preventDefault(); e.stopPropagation(); togglePanel(); }
     else if (e.ctrlKey && e.shiftKey && e.key === "Escape" && document.activeElement === $("#screen")) { e.preventDefault(); e.stopPropagation(); $("#sBack").focus(); }
   }, true);
+
+  // Selamlama (claude.ai karşılaması gibi: saate göre)
+  function greet() {
+    const h = new Date().getHours();
+    $("#greet").textContent = h < 6 ? "İyi geceler" : h < 11 ? "Günaydın" : h < 17 ? "İyi günler" : h < 22 ? "İyi akşamlar" : "İyi geceler";
+  }
 
   // ======================================================================
   // Bu bilgisayar (host)
@@ -409,20 +418,21 @@
     $("#hostPass").textContent = passShown ? (s.password || "—") : "••••••••";
     if (prevPass && prevPass !== s.password) { const el = $("#hostPass"); el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
     const ready = s.listening || s.relayConnected;
-    $("#railLed").className = "led " + (ready ? "ok" : "err");
-    $("#railStatusText").textContent = !st.enabled && st.enabled !== undefined ? "Gelen bağlantı kapalı" : ready ? "Hazır" : "Erişilemez";
-    $("#roListen").innerHTML = `<span class="led ${s.listening ? "ok" : "err"}"></span>${s.listening ? ":" + s.port : "kapalı"}`;
-    $("#roRelay").innerHTML = `<span class="led ${s.relayConnected ? "ok" : st.useRelay ? "warn" : ""}"></span>${s.relayConnected ? "bağlı" : st.useRelay ? "bağlanıyor" : "kapalı"}`;
-    const lan = s.lanAddresses || [];
-    $("#roLan").textContent = lan.length ? lan[0] + (lan.length > 1 ? ` +${lan.length - 1}` : "") : "—";
+    const closed = st.enabled === false;
+    const cls = closed ? "" : ready ? "ok" : "err";
+    const txt = closed ? "Gelen bağlantı kapalı" : ready ? "Bağlantıya hazır" : "Erişilemiyor";
+    $("#railLed").className = "dot " + cls;
+    $("#railStatusText").textContent = closed ? "Kapalı" : ready ? "Hazır" : "Erişilemiyor";
+    $("#hostStatus").innerHTML = `<span class="dot ${cls}"></span><span>${txt}</span>`;
 
+    const lan = s.lanAddresses || [];
     const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
     $("#hostKv").innerHTML =
-      row("Dinleme", `<span class="led ${s.listening ? "ok" : "err"}"></span><span class="mono">${s.listening ? "TCP " + s.port : "kapalı"}</span>`) +
-      row("Relay", `<span class="led ${s.relayConnected ? "ok" : "warn"}"></span><span class="mono">${esc(s.relayAddress || "—")}</span>`) +
-      row("Yerel adresler", lan.length ? lan.map((a) => `<span class="mono">${esc(a)}</span>`).join(" ") : "—") +
-      row("Onay", st.requireConsent ? "Her bağlantıda sorulur" : `<span class="tag warn">Onaysız</span>`) +
-      row("Kalıcı parola", st.permanentPassword ? `<span class="tag warn">Ayarlı · gözetimsiz erişim açık</span>` : "Ayarsız");
+      row("Dinleme", `<span class="dot ${s.listening ? "ok" : "err"}"></span><span class="num">${s.listening ? "TCP " + s.port : "kapalı"}</span>`) +
+      row("Relay", `<span class="dot ${s.relayConnected ? "ok" : st.useRelay ? "warn" : ""}"></span><span class="num">${esc(s.relayAddress || "—")}</span>`) +
+      row("Yerel adresler", lan.length ? lan.map((a) => `<span class="num">${esc(a)}</span>`).join(" · ") : "—") +
+      row("Onay", st.requireConsent ? "Her bağlantıda sorulur" : `<span class="warn-text">Onay sorulmuyor</span>`) +
+      row("Kalıcı parola", st.permanentPassword ? `<span class="warn-text">Ayarlı · gözetimsiz erişim açık</span>` : "Ayarsız");
 
     $("#setEnabled").checked = !!st.enabled; $("#setConsent").checked = !!st.requireConsent;
     $("#setDiscovery").checked = !!st.allowLanDiscovery; $("#setRelay").checked = !!st.useRelay;
@@ -432,15 +442,14 @@
   function renderHostSessions() {
     const list = (state.host && state.host.sessions) || [];
     $("#hostSessMeta").textContent = list.length;
-    $("#hostSessions").innerHTML = list.length ? list.map((x) => `
-      <tr>
-        <td class="name">${esc(x.remoteName || "Bilinmeyen")}</td>
-        <td class="mono dim">${esc(x.remoteAddress || "")}</td>
-        <td><span class="tags">${permTags(x.perms)}</span></td>
-        <td class="num mono" data-since="${esc(x.since || "")}">${fmtDur(Date.now() - new Date(x.since || Date.now()))}</td>
-        <td><button class="btn btn-sm btn-danger" data-kick="${esc(x.sessionId)}" type="button">${icon("i-power")}Sonlandır</button></td>
-      </tr>`).join("") : `<tr class="empty-row"><td colspan="5">Bu bilgisayara bağlı kimse yok.</td></tr>`;
-    // Güvenlik bandı (host tarafı)
+    $("#hostSessBox").hidden = list.length === 0;
+    Mo.paintList($("#hostSessions"), list.map((x) => `
+      <li><span class="dot ok"></span>
+        <span class="who"><b>${esc(x.remoteName || "Bilinmeyen")}</b><small><span class="num">${esc(x.remoteAddress || "")}</span> · ${esc(permText(x.perms))}</small></span>
+        <span class="num muted" data-since="${esc(x.since || "")}">${fmtDur(Date.now() - new Date(x.since || Date.now()))}</span>
+        <button class="btn sm quiet-danger" data-kick="${esc(x.sessionId)}" type="button">Sonlandır</button>
+      </li>`).join(""), list.map((x) => x.sessionId).join("|"));
+    // Güvenlik bandı (host tarafı) — kapatılamaz
     const band = $("#hostBand");
     band.hidden = list.length === 0;
     if (list.length) $("#hostBandWho").textContent = list.map((x) => `${x.remoteName || "?"} (${x.remoteAddress || "?"})`).join(", ");
@@ -464,6 +473,7 @@
   $("#newPass").addEventListener("click", () => call("host.newPassword").then((s) => { renderHost(s); toast("Yeni parola üretildi", "success"); }).catch(() => {}));
   $("#showPass").addEventListener("click", (e) => {
     passShown = !passShown; e.currentTarget.setAttribute("aria-pressed", passShown);
+    e.currentTarget.setAttribute("aria-label", passShown ? "Parolayı gizle" : "Parolayı göster");
     $("#hostPass").textContent = passShown ? (state.host?.password || "—") : "••••••••";
   });
   function copy(text, what) {
@@ -474,19 +484,16 @@
   $("#copyPass").addEventListener("click", () => copy(state.host?.password || "", "Parola"));
 
   // ======================================================================
-  // Keşif ve geçmiş
+  // Keşif ve geçmiş (çipler)
   // ======================================================================
   function renderDiscovery(peers) {
     state.peers = peers || [];
-    $("#discMeta").textContent = state.peers.length ? state.peers.length + " cihaz" : "taranıyor";
-    $("#discoveryList").innerHTML = state.peers.length ? state.peers.map((p) => `
-      <tr data-target="${esc(p.id || p.address)}" tabindex="0">
-        <td class="name">${esc(p.name)}</td>
-        <td class="mono">${esc(fmtId(p.id))}</td>
-        <td class="mono dim">${esc(p.address)}</td>
-        <td class="num dim">${fmtAgo(p.lastSeen)}</td>
-        <td><span class="row-act">${icon("i-arrow")}</span></td>
-      </tr>`).join("") : `<tr class="empty-row"><td colspan="5">Yerel ağda TME çalışan bilgisayar bulunamadı.</td></tr>`;
+    $("#discMeta").textContent = state.peers.length ? "· " + state.peers.length : "· aranıyor";
+    Mo.paintList($("#discoveryList"), state.peers.length ? state.peers.map((p) => {
+      const stale = (Date.now() - new Date(p.lastSeen || 0).getTime()) > 120000;
+      return `<li><button class="chip live ${stale ? "stale" : ""}" type="button" data-target="${esc(p.id || p.address)}" title="${esc(p.address)} · ${esc(fmtAgo(p.lastSeen))} görüldü">
+        <span class="seen"></span><b>${esc(p.name)}</b><small>${esc(fmtId(p.id))}</small></button></li>`;
+    }).join("") : `<li class="chips-empty">Yerel ağda TME çalışan bilgisayar görünmüyor.</li>`, state.peers.map((p) => p.id || p.address).join("|"));
   }
   function loadLocalHistory() { try { return JSON.parse(localStorage.getItem("tme-history") || "[]"); } catch { return []; } }
   async function loadHistory() {
@@ -496,15 +503,12 @@
     renderHistory();
   }
   function renderHistory() {
-    const h = state.history;
-    $("#historyList").innerHTML = h.length ? h.slice(0, 8).map((x) => `
-      <tr data-target="${esc(x.target)}" tabindex="0">
-        <td class="name">${esc(x.name || "—")}</td>
-        <td class="mono">${esc(fmtTarget(x.target))}</td>
-        <td>${viaTag(x.via)}</td>
-        <td class="num dim">${fmtAgo(x.lastConnected || (x.t && new Date(x.t).toISOString()))}</td>
-        <td><button class="btn btn-icon btn-flat btn-sm row-act" data-forget="${esc(x.target)}" type="button" aria-label="${esc(x.name || x.target)} kaydını sil" title="Listeden kaldır">${icon("i-x")}</button></td>
-      </tr>`).join("") : `<tr class="empty-row"><td colspan="5">Henüz bağlantı yok.</td></tr>`;
+    const h = state.history.slice(0, 8);
+    Mo.paintList($("#historyList"), h.length ? h.map((x) => `
+      <li class="chip has-x" title="${esc(viaText(x.via))} · ${esc(fmtAgo(x.lastConnected || (x.t && new Date(x.t).toISOString())))}">
+        <button class="chip-main" type="button" data-target="${esc(x.target)}">${icon(x.via === "relay" ? "i-relay" : "i-clock")}<b>${esc(x.name || fmtTarget(x.target))}</b><small>${esc(fmtTarget(x.target))}</small></button>
+        <button class="x" type="button" data-forget="${esc(x.target)}" aria-label="${esc(x.name || x.target)} kaydını sil" title="Listeden kaldır">${icon("i-x")}</button>
+      </li>`).join("") : `<li class="chips-empty">Henüz bağlantı yok.</li>`, h.map((x) => x.target).join("|"));
   }
   function pushHistory(target, name, via) {
     let h = loadLocalHistory().filter((x) => x.target !== target);
@@ -514,31 +518,29 @@
     renderHistory();
   }
   function pickTarget(e) {
-    if (e.target.closest("[data-forget]")) {
-      const t = e.target.closest("[data-forget]").dataset.forget;
+    const f = e.target.closest("[data-forget]");
+    if (f) {
+      const t = f.dataset.forget;
       bridge.send("history.remove", { target: t }).catch(() => {});
       try { localStorage.setItem("tme-history", JSON.stringify(loadLocalHistory().filter((x) => x.target !== t))); } catch {}
       state.history = state.history.filter((x) => x.target !== t); renderHistory(); return;
     }
-    const tr = e.target.closest("tr[data-target]"); if (!tr) return;
-    if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
-    e.preventDefault();
-    $("#connTarget").value = fmtTarget(tr.dataset.target); $("#connPass").focus();
+    const b = e.target.closest("[data-target]"); if (!b) return;
+    $("#connTarget").value = fmtTarget(b.dataset.target); $("#connPass").focus();
   }
-  ["click", "keydown"].forEach((ev) => { $("#discoveryList").addEventListener(ev, pickTarget); $("#historyList").addEventListener(ev, pickTarget); });
+  $("#discoveryList").addEventListener("click", pickTarget);
+  $("#historyList").addEventListener("click", pickTarget);
 
   // ======================================================================
   // Bağlanma
   // ======================================================================
+  const scene = Mo.linkScene($("#linkArt"));
   let connMode = "auto";
   const cancelled = new Set();
   function segRadio(root, attr, onPick) {
     const btns = $$("button", root);
-    const pick = (b, focus) => {
-      btns.forEach((x) => { const on = x === b; x.classList.toggle("active", on); x.setAttribute("aria-checked", on); x.tabIndex = on ? 0 : -1; });
-      if (focus) b.focus();
-      onPick(b.dataset[attr], b);
-    };
+    const mark = (b) => btns.forEach((x) => { const on = x === b; x.classList.toggle("active", on); x.setAttribute("aria-checked", on); x.tabIndex = on ? 0 : -1; });
+    const pick = (b, focus) => { mark(b); if (focus) b.focus(); onPick(b.dataset[attr], b); };
     btns.forEach((b) => {
       b.tabIndex = b.classList.contains("active") ? 0 : -1;
       b.addEventListener("click", () => pick(b));
@@ -547,9 +549,22 @@
         if (d) { e.preventDefault(); pick(btns[(i + d + btns.length) % btns.length], true); }
       });
     });
-    return { set(v) { const b = btns.find((x) => x.dataset[attr] === v); if (b) { btns.forEach((x) => { const on = x === b; x.classList.toggle("active", on); x.setAttribute("aria-checked", on); x.tabIndex = on ? 0 : -1; }); } } };
+    return { set(v) { const b = btns.find((x) => x.dataset[attr] === v); if (b) mark(b); } };
   }
-  segRadio($("#connMode"), "mode", (v) => (connMode = v));
+
+  // Yol menüsü
+  const modeBtn = $("#modeBtn"), modeMenu = $("#modeMenu");
+  function setMenu(open) {
+    modeMenu.hidden = !open; modeBtn.setAttribute("aria-expanded", open);
+    if (open) ($(".active", modeMenu) || $("button", modeMenu)).focus();
+  }
+  modeBtn.addEventListener("click", () => setMenu(modeMenu.hidden));
+  document.addEventListener("click", (e) => { if (!modeMenu.hidden && !e.target.closest(".pop-wrap")) setMenu(false); });
+  modeMenu.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); setMenu(false); modeBtn.focus(); } });
+  segRadio($("#connMode"), "mode", (v, b) => {
+    connMode = v; $("#modeLabel").textContent = b.querySelector("b").textContent;
+    setTimeout(() => { setMenu(false); modeBtn.focus(); }, 120);
+  });
 
   // Kimlik alanını yazarken 3'lü grupla (yalnız rakam girildiyse)
   $("#connTarget").addEventListener("input", (e) => {
@@ -560,6 +575,7 @@
       if (f !== raw) el.value = f;
     }
   });
+  $("#connTarget").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#connPass").value ? doConnect() : $("#connPass").focus(); } });
   $("#connPassShow").addEventListener("click", (e) => {
     const inp = $("#connPass"), show = inp.type === "password";
     inp.type = show ? "text" : "password"; e.currentTarget.setAttribute("aria-pressed", show);
@@ -567,32 +583,40 @@
   });
   $("#connectForm").addEventListener("submit", (e) => { e.preventDefault(); doConnect(); });
   $("#connCancel").addEventListener("click", () => {
-    if (state.pending && !$("#connProgress").classList.contains("failed")) cancelled.add(state.pending.target);
-    endPending(); toast("Bağlantı denemesi bırakıldı", "warn");
+    const wasFailed = $("#connProgress").classList.contains("failed");
+    if (state.pending) cancelled.add(state.pending.target);
+    endPending(); if (!wasFailed) toast("Bağlantı denemesi bırakıldı", "warn");
   });
 
   const STEPS = ["connecting", "handshake", "waiting-approval", "connected"];
-  const STEP_TEXT = { connecting: "Adres çözümleniyor…", handshake: "Şifreli kanal kuruluyor…", "waiting-approval": "Karşı tarafın onayı bekleniyor…", connected: "Bağlandı. Oturum açılıyor…" };
+  const STEP_TEXT = { connecting: "Adres çözülüyor…", handshake: "Şifreli kanal kuruluyor…", "waiting-approval": "Karşı tarafın onayı bekleniyor…", connected: "Bağlandı. Oturum açılıyor…" };
   function setStep(step, err) {
     const box = $("#connProgress"); box.hidden = false; box.classList.toggle("failed", !!err);
     const idx = STEPS.indexOf(step);
     $$("#connSteps li").forEach((li, i) => {
       li.className = err ? (i < Math.max(idx, 0) ? "done" : i === Math.max(idx, 0) ? "fail" : "") : (i < idx ? "done" : i === idx ? (step === "connected" ? "done" : "cur") : "");
     });
-    $("#connProgressText").textContent = err ? "Başarısız: " + err : STEP_TEXT[step] || step;
+    $("#connProgressText").textContent = err ? err : STEP_TEXT[step] || step;
     $("#connCancel").textContent = err ? "Kapat" : "Vazgeç";
+    scene.set(err ? "failed" : step);
+  }
+  function setBusy(on, label) {
+    $("#connectBtn").disabled = on; $("#connectBtn").classList.toggle("busy", on);
+    $("#connectBtnText").textContent = label; $("#connectBtn").title = label;
   }
   function endPending() {
-    state.pending = null; $("#connProgress").hidden = true;
-    $("#connectBtn").disabled = false; $("#connectBtnText").textContent = "Bağlan";
+    state.pending = null; $("#connProgress").hidden = true; $("#connProgress").classList.remove("failed");
+    setBusy(false, "Bağlan");
+    scene.set("idle");
   }
   async function doConnect() {
     const target = $("#connTarget").value.trim().replace(/^(\d{3}) (\d{3}) (\d{3})$/, "$1$2$3");
     const password = $("#connPass").value;
-    if (!target) { toast("Kimlik veya adres girin", "warn"); $("#connTarget").focus(); return; }
+    if (!target) { shake(); toast("Kimlik ya da adres yazın", "warn"); $("#connTarget").focus(); return; }
     if (state.pending) return;
+    cancelled.delete(target);
     state.pending = { target, step: "connecting" };
-    $("#connectBtn").disabled = true; $("#connectBtnText").textContent = "Bağlanıyor…";
+    setBusy(true, "Bağlanıyor…");
     setStep("connecting");
     try {
       const r = await bridge.send("client.connect", { target, password, mode: connMode });
@@ -602,10 +626,12 @@
       if (state.pending && state.pending.target === target) failPending(e.message);
     }
   }
+  function shake() { const c = $("#connectForm"); c.classList.remove("shake"); void c.offsetWidth; c.classList.add("shake"); }
   function failPending(msg) {
     if (!state.pending) return;
     setStep(state.pending.step || "connecting", msg);
-    $("#connectBtn").disabled = false; $("#connectBtnText").textContent = "Yeniden dene";
+    setBusy(false, "Yeniden dene");
+    shake();
     state.pending = null;
   }
   function finishPending(info) {
@@ -614,7 +640,8 @@
     setStep("connected");
     pushHistory(state.pending ? state.pending.target : info.target, info.remoteName, info.via);
     $("#connPass").value = "";
-    setTimeout(() => { endPending(); showSession(info.sessionId); }, 280);
+    // halka dalgası görünsün diye kısa bekleme; azaltılmış harekette hemen
+    setTimeout(() => { endPending(); showSession(info.sessionId); }, Mo.reduced ? 250 : 950);
   }
 
   // ======================================================================
@@ -626,7 +653,7 @@
     if (s.state !== "connected" && s.state !== "closed") {
       if (p && (s.target === p.target || !s.target)) {
         if (s.state === "failed") failPending(s.error || "bilinmeyen hata");
-        else { p.step = s.state; setStep(s.state); }
+        else if (!p.done) { p.step = s.state; setStep(s.state); }
       }
       if (s.state === "failed" && state.sessions.has(s.sessionId)) dropSession(s.sessionId, s.error);
       return;
@@ -660,9 +687,10 @@
     $("#navSession").disabled = n === 0;
     $("#sessCount").hidden = n === 0; $("#sessCount").textContent = n;
     $("#openSessionsBox").hidden = n === 0;
-    $("#openSessions").innerHTML = [...state.sessions.values()].map(({ info }) => `
-      <li>${icon("i-session")}<span class="grow"><b>${esc(info.remoteName || info.target)}</b><small class="mono">${esc(fmtTarget(info.target))}</small></span>
-        <button class="btn btn-sm" data-open="${esc(info.sessionId)}" type="button">Göster</button></li>`).join("");
+    const list = [...state.sessions.values()];
+    Mo.paintList($("#openSessions"), list.map(({ info }) => `
+      <li><button class="chip open" type="button" data-open="${esc(info.sessionId)}">${icon("i-session")}<b>${esc(info.remoteName || info.target)}</b><small>${esc(fmtTarget(info.target))}</small></button></li>`).join(""),
+      list.map((x) => x.info.sessionId).join("|"));
     if (!$("#session").hidden) renderSessionTabs();
   }
   $("#openSessions").addEventListener("click", (e) => { const b = e.target.closest("[data-open]"); if (b) showSession(b.dataset.open); });
@@ -671,6 +699,7 @@
   // Oturum görünümü
   // ======================================================================
   let screen = null;
+  const sTabsSlider = Mo.slider($("#sTabs"), ".s-tab");
   function showSession(sid) {
     if (!sid || !state.sessions.has(sid)) return;
     const changed = state.active !== sid || !screen;
@@ -692,10 +721,18 @@
     if (document.fullscreenElement) document.exitFullscreen?.();
     $$(".nav-item").forEach((n) => n.classList.toggle("active", n.dataset.view === state.view));
   }
+
+  // İlk kare gelince (ipucu gizlenince) ekran tuvale çizilerek gelir
+  let revealArmed = false;
+  new MutationObserver(() => {
+    if (revealArmed && $("#screenHint").style.display === "none") { revealArmed = false; Mo.drawIn($("#screen"), $("#scan")); }
+  }).observe($("#screenHint"), { attributes: true, attributeFilter: ["style"] });
+
   function openScreen(sid) {
     closeScreen();
     const canvas = $("#screen"), hint = $("#screenHint");
     hint.style.display = ""; hint.textContent = "görüntü bekleniyor…";
+    revealArmed = true;
     screen = mock || typeof RemoteScreen === "undefined" ? new DemoScreen(canvas, hint) : new RemoteScreen(canvas, hint);
     screen.onStats = (x) => applyStats(sid, typeof x === "number" ? { fps: x } : x || {});
     screen.connect(bridge.viewUrl(sid));
@@ -704,16 +741,17 @@
 
   function renderSessionTabs() {
     $("#sTabs").innerHTML = [...state.sessions.values()].map(({ info }) => `
-      <button class="s-tab" role="tab" type="button" data-sid="${esc(info.sessionId)}" aria-selected="${info.sessionId === state.active}" tabindex="${info.sessionId === state.active ? 0 : -1}">
+      <button class="s-tab" role="tab" type="button" data-sid="${esc(info.sessionId)}" aria-selected="${info.sessionId === state.active}" tabindex="${info.sessionId === state.active ? 0 : -1}" title="${esc(viaText(info.via))}">
         ${icon(info.via === "relay" ? "i-relay" : "i-direct")}<span>${esc(info.remoteName || info.target)}</span><small>${esc(fmtTarget(info.target))}</small></button>`).join("");
+    sTabsSlider.update();
   }
   $("#sTabs").addEventListener("click", (e) => { const b = e.target.closest("[data-sid]"); if (b && b.dataset.sid !== state.active) showSession(b.dataset.sid); });
 
   function renderSessionChrome() {
     const rec = state.sessions.get(state.active); if (!rec) return;
     const s = rec.info;
-    $("#sBandWho").textContent = `${s.remoteName || "Uzak bilgisayar"} (${fmtTarget(s.target)}) uzaktan kontrol ediliyor`;
-    $("#sBandPerms").innerHTML = PERMS.filter((x) => permVal(s.perms, x.k)).map((x) => `<span>${PERM_SHORT[x.k]}</span>`).join("");
+    $("#sBandWho").textContent = `${s.remoteName || "Uzak bilgisayar"} kontrol ediliyor`;
+    $("#sBandPerms").innerHTML = permList(s.perms).map((x) => `<span>${x}</span>`).join("");
     renderMonitors(s.monitors || [], s.monitorIndex || 0);
     renderSessionInfo();
     renderGauges();
@@ -736,13 +774,14 @@
   function renderGauges() {
     const rec = state.sessions.get(state.active); if (!rec) return;
     const st = rec.stats, fresh = Date.now() - rec.statsAt < 3000;
-    const v = (x) => (fresh && x !== undefined ? x : "—");
-    $("#gFps").textContent = v(st.fps);
-    $("#gRtt").textContent = v(st.rttMs);
-    $("#gKbps").textContent = fresh && st.kbps !== undefined ? Math.round(st.kbps).toLocaleString("tr-TR") : "—";
-    $("#gCodec").textContent = st.codec ? st.codec + (st.hw === true ? " HW" : st.hw === false ? " SW" : "") : "—";
-    const box = $("#gRttBox"); box.classList.remove("ok", "warn", "err");
-    if (fresh && st.rttMs !== undefined) box.classList.add(st.rttMs < 60 ? "ok" : st.rttMs < 150 ? "warn" : "err");
+    const num = (x) => (fresh && typeof x === "number" ? x : null);
+    Mo.count($("#gFps"), num(st.fps));
+    Mo.count($("#gRtt"), num(st.rttMs));
+    Mo.count($("#gKbps"), num(st.kbps), (v) => Math.round(v).toLocaleString("tr-TR"));
+    $("#gCodec").textContent = st.codec ? st.codec + (st.hw === true ? " · donanım" : st.hw === false ? " · yazılım" : "") : "—";
+    const q = fresh && st.rttMs !== undefined ? (st.rttMs < 60 ? "ok" : st.rttMs < 150 ? "warn" : "err") : "";
+    const box = $("#gRttBox"); box.classList.remove("ok", "warn", "err"); if (q) box.classList.add(q);
+    $("#liveDot").className = "live-dot " + (fresh ? q || "ok" : "");
   }
 
   $("#sBack").addEventListener("click", () => { hideSession(); showView(state.view === "session" ? "connect" : state.view); });
@@ -753,17 +792,20 @@
   $("#sFull").addEventListener("click", () => { if (!document.fullscreenElement) $("#session").requestFullscreen?.(); else document.exitFullscreen?.(); });
   $("#sCad").addEventListener("click", () => sendActive("client.cad"));
   $("#sPanelBtn").addEventListener("click", togglePanel);
-  function togglePanel() {
-    const body = $("#sBody"), off = body.classList.toggle("no-panel");
-    $("#sPanelBtn").setAttribute("aria-pressed", !off);
+  function setPanel(open) {
+    $("#sBody").classList.toggle("no-panel", !open);
+    $("#sPanelBtn").setAttribute("aria-pressed", open);
+    try { localStorage.setItem("tme-drawer", open ? "1" : "0"); } catch {}
   }
+  function togglePanel() { setPanel($("#sBody").classList.contains("no-panel")); }
   function sendActive(cmd, extra) {
     if (!state.active) return Promise.resolve();
     return call(cmd, Object.assign({ sessionId: state.active }, extra || {})).catch(() => {});
   }
 
-  // Yan panel sekmeleri (ARIA tabs, ok tuşlarıyla)
+  // Çekmece sekmeleri (ARIA tabs, ok tuşlarıyla; alt çizgi kayar)
   const ptabs = $$("#pTabs [role=tab]");
+  Mo.slider($("#pTabs"), "[role=tab]");
   function selectPanelTab(t, focus) {
     ptabs.forEach((x) => { const on = x === t; x.setAttribute("aria-selected", on); x.tabIndex = on ? 0 : -1; $("#" + x.getAttribute("aria-controls")).hidden = !on; });
     if (focus) t.focus();
@@ -785,17 +827,17 @@
   // ---------- Ekran sekmesi ----------
   function renderMonitors(mons, idx) {
     const map = $("#monMap");
-    if (!mons.length) { map.innerHTML = `<button class="mon" role="radio" aria-checked="true" style="left:8px;top:8px;right:8px;bottom:8px">1</button>`; $("#monMeta").textContent = ""; return; }
+    if (!mons.length) { map.innerHTML = `<button class="mon" type="button" role="radio" aria-checked="true" style="left:10px;top:10px;right:10px;bottom:10px">1</button>`; $("#monMeta").textContent = ""; return; }
     const minX = Math.min(...mons.map((m) => m.x)), minY = Math.min(...mons.map((m) => m.y));
     const maxX = Math.max(...mons.map((m) => m.x + m.w)), maxY = Math.max(...mons.map((m) => m.y + m.h));
-    const W = map.clientWidth || 302, H = map.clientHeight || 112, pad = 10;
+    const W = map.clientWidth || 318, H = map.clientHeight || 104, pad = 12;
     const k = Math.min((W - pad * 2) / (maxX - minX), (H - pad * 2) / (maxY - minY));
     const ox = (W - (maxX - minX) * k) / 2, oy = (H - (maxY - minY) * k) / 2;
     map.innerHTML = mons.map((m) => `
       <button class="mon" type="button" role="radio" aria-checked="${m.index === idx}" data-mon="${m.index}" tabindex="${m.index === idx ? 0 : -1}"
         aria-label="Monitör ${m.index + 1}, ${m.w}×${m.h}${m.primary ? ", birincil" : ""}"
-        style="left:${ox + (m.x - minX) * k + 2}px;top:${oy + (m.y - minY) * k + 2}px;width:${m.w * k - 4}px;height:${m.h * k - 4}px">
-        <span>${m.index + 1}${m.primary ? "·B" : ""}<small>${m.w}×${m.h}</small></span></button>`).join("");
+        style="left:${ox + (m.x - minX) * k + 3}px;top:${oy + (m.y - minY) * k + 3}px;width:${m.w * k - 6}px;height:${m.h * k - 6}px">
+        <span>${m.index + 1}${m.primary ? " · ana" : ""}<small>${m.w}×${m.h}</small></span></button>`).join("");
     $("#monMeta").textContent = mons.length + " ekran";
   }
   $("#monMap").addEventListener("click", (e) => {
@@ -810,14 +852,28 @@
     const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
     if (d && i >= 0) { e.preventDefault(); const n = bs[(i + d + bs.length) % bs.length]; n.click(); $(`[data-mon="${n.dataset.mon}"]`).focus(); }
   });
+  // Monitör haritası çekmece açılınca doğru ölçülsün
+  if (window.ResizeObserver) new ResizeObserver(() => { const rec = state.sessions.get(state.active); if (rec && $("#monMap").clientWidth) renderMonitors(rec.info.monitors || [], rec.info.monitorIndex || 0); }).observe($("#monMap"));
 
-  const QUALITY = { fast: { jpeg: 55, maxFps: 30, scale: 0.6 }, balanced: { jpeg: 72, maxFps: 30, scale: 0.85 }, high: { jpeg: 85, maxFps: 60, scale: 1 } };
+  // Kalite: hazır ayar + azami bit hızı (maxKbps)
+  const QUALITY = {
+    fast: { jpeg: 55, maxFps: 30, scale: 0.6, mbps: 5 },
+    balanced: { jpeg: 72, maxFps: 30, scale: 0.85, mbps: 10 },
+    high: { jpeg: 85, maxFps: 60, scale: 1, mbps: 20 },
+  };
   let qPreset = "balanced";
+  Mo.slider($("#qualitySeg"));
   segRadio($("#qualitySeg"), "q", (v) => {
-    qPreset = v; $("#qFps").value = String(QUALITY[v].maxFps); $("#qScale").value = String(QUALITY[v].scale); sendQuality();
+    qPreset = v; const q = QUALITY[v];
+    $("#qFps").value = String(q.maxFps); $("#qScale").value = String(q.scale); $("#qKbps").value = String(q.mbps); showKbps();
+    sendQuality();
   });
-  ["qFps", "qScale"].forEach((id) => $("#" + id).addEventListener("change", sendQuality));
-  function sendQuality() { sendActive("client.quality", { jpeg: QUALITY[qPreset].jpeg, maxFps: +$("#qFps").value, scale: +$("#qScale").value }); }
+  function showKbps() { const v = +$("#qKbps").value; $("#qKbpsOut").textContent = v; $("#qKbps").setAttribute("aria-valuetext", v + " Mbps"); }
+  $("#qKbps").addEventListener("input", showKbps);
+  ["qFps", "qScale", "qKbps"].forEach((id) => $("#" + id).addEventListener("change", sendQuality));
+  function sendQuality() {
+    return sendActive("client.quality", { jpeg: QUALITY[qPreset].jpeg, maxFps: +$("#qFps").value, scale: +$("#qScale").value, maxKbps: Math.round(+$("#qKbps").value * 1000) });
+  }
   $("#sKeyframe").addEventListener("click", () => { sendQuality(); toast("Tam kare istendi", "info"); });
   $("#sTypeText").addEventListener("click", () => { const t = $("#sText").value; if (t) sendActive("client.sendText", { text: t }).then(() => toast("Metin gönderildi", "success")); });
   $("#sClip").addEventListener("click", () => { const t = $("#sText").value; if (t) sendActive("client.clipboard", { text: t }).then(() => toast("Uzak panoya kondu", "success")); });
@@ -829,15 +885,15 @@
     installing: ["Kuruluyor…", "accent"], error: ["Hata", "err"], unsupported: ["Desteklenmiyor", "warn"],
   };
   function renderDrivers(ul, drivers) {
-    ul.innerHTML = (drivers || []).map((d) => {
+    const list = drivers || [];
+    Mo.paintList(ul, list.map((d) => {
       const [txt, cls] = DRV[d.status] || [d.status, ""];
       const canInstall = (d.status === "missing" || d.status === "outdated" || d.status === "error") && d.side === "local";
-      return `<li>${icon("i-chip")}<b>${esc(d.name)}</b>
-        <span class="tag ${cls}">${txt}</span>
+      return `<li><b>${esc(d.name)}</b><span class="st ${cls}">${txt}</span>
         <small>${d.side === "remote" ? "uzak bilgisayar" : "bu bilgisayar"}${d.version ? " · v" + esc(d.version) : ""}${d.detail ? " · " + esc(d.detail) : ""}
-        ${canInstall ? ` · <button class="link-btn" type="button" data-install="${esc(d.id)}">${d.status === "outdated" ? "Güncelle" : "Kur"}</button>` : ""}
+        ${canInstall ? ` · <button class="text-btn" type="button" data-install="${esc(d.id)}">${d.status === "outdated" ? "Güncelle" : "Kur"}</button>` : ""}
         ${d.status === "missing" && d.side === "remote" ? " · uzak tarafta kurulmalı" : ""}</small></li>`;
-    }).join("") || `<li><span></span><span class="empty">Bilgi yok</span></li>`;
+    }).join("") || `<li><span class="empty">Bilgi yok</span></li>`, list.map((d) => d.id).join("|"));
   }
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-install]"); if (!b) return;
@@ -854,8 +910,9 @@
     catch (err) { renderEtherUnavailable(unsupported(err) ? "Arka uç bu sürümde ağ köprüsünü desteklemiyor." : err.message); }
   }
   function renderEtherUnavailable(msg) {
-    $("#etherState").className = "state-line err"; $("#etherState").innerHTML = `<span class="led err"></span><b>Kullanılamıyor</b><span class="state-sub">${esc(msg)}</span>`;
+    $("#etherState").className = "state-line err"; $("#etherState").innerHTML = `<span class="dot err"></span><b>Kullanılamıyor</b><span class="state-sub">${esc(msg)}</span>`;
     $("#etherToggle").disabled = true; $("#etherNics").innerHTML = ""; $("#etherDrivers").innerHTML = ""; $("#etherStatsSec").hidden = true;
+    $("#etherFlow").dataset.state = "err";
   }
   bridge.on("ether.update", onEther);
   function onEther(e) {
@@ -864,7 +921,7 @@
     rec.ether = e;
     if ((e.sessionId || state.active) === state.active) renderEther();
   }
-  const ETHER_TXT = { off: ["Kapalı", ""], starting: ["Açılıyor…", "busy"], on: ["Köprü açık", "ok"], stopping: ["Kapatılıyor…", "busy"], error: ["Hata", "err"] };
+  const ETHER_TXT = { off: ["Kapalı", ""], starting: ["Açılıyor…", "busy"], on: ["Açık", "ok"], stopping: ["Kapatılıyor…", "busy"], error: ["Hata", "err"] };
   function renderEther() {
     const rec = state.sessions.get(state.active); const e = rec && rec.ether; if (!e) return;
     const [txt, cls] = ETHER_TXT[e.state] || [e.state, ""];
@@ -872,27 +929,31 @@
     const missing = (e.drivers || []).find((d) => d.status !== "ok");
     const sub = e.state === "on" && nic ? `${esc(e.localAdapter || "TME Uzak Ağ")} ⇄ ${esc(nic.name)}` : e.state === "error" ? esc(e.error || "") : missing ? `${esc(missing.name)}: ${DRV[missing.status]?.[0] || missing.status}` : "";
     $("#etherState").className = "state-line" + (e.state === "error" ? " err" : "");
-    $("#etherState").innerHTML = `<span class="led ${cls}"></span><b>${txt}</b><span class="state-sub">${sub}</span>`;
-    $("#etherLed").className = "tab-led " + (e.state === "on" ? "ok" : e.state === "starting" || e.state === "stopping" ? "busy" : e.state === "error" ? "err" : "");
+    $("#etherState").innerHTML = `<span class="dot ${cls}"></span><b>${txt}</b><span class="state-sub">${sub}</span>`;
+    $("#etherLed").className = "tab-dot " + (e.state === "on" ? "ok" : e.state === "starting" || e.state === "stopping" ? "busy" : e.state === "error" ? "err" : "");
+    $("#etherFlow").dataset.state = e.state === "on" ? "on" : e.state === "starting" || e.state === "stopping" ? "busy" : e.state === "error" ? "err" : "off";
+    $("#etherFlowR").textContent = nic ? nic.name : "Uzak ağ";
     const tog = $("#etherToggle");
     tog.checked = e.state === "on" || e.state === "starting";
     tog.disabled = e.state === "starting" || e.state === "stopping" || (!!missing && e.state === "off");
+    if (missing && !$("#etherMore").dataset.auto) { $("#etherMore").open = true; $("#etherMore").dataset.auto = "1"; }
     if (!etherPickNic || e.state !== "off") etherPickNic = e.remoteNicId;
     const locked = e.state !== "off";
-    $("#etherNics").innerHTML = (e.nics || []).map((n) => `
-      <button class="nic" type="button" role="radio" data-nic="${esc(n.id)}" aria-checked="${n.id === etherPickNic}" ${locked || !n.bridgeable ? "disabled" : ""}
+    const nics = e.nics || [];
+    Mo.paintList($("#etherNics"), nics.map((n) => `
+      <button class="opt" type="button" role="radio" data-nic="${esc(n.id)}" aria-checked="${n.id === etherPickNic}" ${locked || !n.bridgeable ? "disabled" : ""}
         tabindex="${n.id === etherPickNic ? 0 : -1}">
         <span class="radio"></span><b>${esc(n.name)}</b>
-        <span class="tag ${n.up ? "ok" : ""}">${n.up ? (n.speedMbps >= 1000 ? n.speedMbps / 1000 + " Gb/s" : n.speedMbps + " Mb/s") : "bağlı değil"}</span>
-        <small>${esc(n.description)} · ${esc(n.mac)}${n.ipv4 && n.ipv4.length ? " · " + esc(n.ipv4.join(", ")) : ""}${n.bridgeable === false ? " · " + esc(n.reason || "köprülenemez") : ""}</small>
-      </button>`).join("") || `<p class="empty">Uzak ağ kartı bulunamadı.</p>`;
+        <span class="side-note">${n.up ? (n.speedMbps >= 1000 ? n.speedMbps / 1000 + " Gb/s" : n.speedMbps + " Mb/s") : "bağlı değil"}</span>
+        <small>${esc(n.description)}${n.ipv4 && n.ipv4.length ? " · " + esc(n.ipv4.join(", ")) : ""}${n.bridgeable === false ? " · " + esc(n.reason || "köprülenemez") : ""}</small>
+      </button>`).join("") || `<p class="empty">Uzak ağ kartı bulunamadı.</p>`, nics.map((n) => n.id).join("|"));
     renderDrivers($("#etherDrivers"), e.drivers);
     const s = e.stats || {};
     $("#etherStatsSec").hidden = e.state !== "on";
     $("#etherStats").innerHTML = `
-      <div><dt>Gönderilen</dt><dd class="mono">${fmtBytes(s.bytesUp)} · ${(s.framesUp || 0).toLocaleString("tr-TR")} çerçeve</dd></div>
-      <div><dt>Alınan</dt><dd class="mono">${fmtBytes(s.bytesDown)} · ${(s.framesDown || 0).toLocaleString("tr-TR")} çerçeve</dd></div>
-      <div><dt>Öğrenilen MAC</dt><dd class="mono">${s.macsLearned || 0}</dd></div>`;
+      <div><dt>Gönderilen</dt><dd class="num">${fmtBytes(s.bytesUp)} · ${(s.framesUp || 0).toLocaleString("tr-TR")} çerçeve</dd></div>
+      <div><dt>Alınan</dt><dd class="num">${fmtBytes(s.bytesDown)} · ${(s.framesDown || 0).toLocaleString("tr-TR")} çerçeve</dd></div>
+      <div><dt>Öğrenilen MAC</dt><dd class="num">${s.macsLearned || 0}</dd></div>`;
   }
   $("#etherNics").addEventListener("click", (e) => {
     const b = e.target.closest("[data-nic]"); if (!b || b.disabled) return;
@@ -912,7 +973,7 @@
     try { onDevices(await bridge.send("device.list", { sessionId: sid })); }
     catch (err) {
       $("#devList").innerHTML = `<li class="dev"><span></span><span class="dev-err">${esc(unsupported(err) ? "Arka uç bu sürümde USB/seri aktarımı desteklemiyor." : err.message)}</span></li>`;
-      $("#devDrivers").innerHTML = "";
+      $("#devDrivers").innerHTML = ""; $("#devFlow").dataset.state = "err"; $("#devFlowR").textContent = "Kullanılamıyor";
     }
   }
   bridge.on("device.update", onDevices);
@@ -927,19 +988,21 @@
     const rec = state.sessions.get(state.active); const d = rec && rec.dev; if (!d) return;
     const drv = (id) => (d.drivers || []).find((x) => x.id === id);
     const ready = (kind) => kind === "serial" ? (drv("vcom") || {}).status === "ok" : (drv("usbip") || {}).status === "ok" && (!drv("usbip-host") || drv("usbip-host").status === "ok");
-    const used = new Set((d.devices || []).map((x) => x.localPort).filter(Boolean));
-    $("#devList").innerHTML = (d.devices || []).map((x) => {
+    const devs = d.devices || [];
+    const used = new Set(devs.map((x) => x.localPort).filter(Boolean));
+    const keepSel = {}; $$("#devList [data-com]").forEach((s) => (keepSel[s.dataset.com] = s.value));
+    Mo.paintList($("#devList"), devs.map((x) => {
       const busy = x.state === "attaching" || x.state === "detaching";
       const ok = ready(x.kind);
       let side = "";
-      if (x.state === "attached") side = `<button class="btn btn-sm" type="button" data-detach="${esc(x.deviceId)}">${icon("i-unlink")}Bırak</button>`;
-      else if (busy) side = `<span class="tag accent">${x.state === "attaching" ? "bağlanıyor" : "bırakılıyor"}</span>`;
-      else if (x.state === "busy") side = `<span class="tag warn">meşgul</span>`;
-      else if (x.state === "unsupported") side = `<span class="tag">desteklenmiyor</span>`;
-      else if (!ok) side = `<span class="tag err">sürücü yok</span>`;
-      else side = `${x.kind === "serial" ? `<select class="input" data-com="${esc(x.deviceId)}" aria-label="${esc(x.name)} için yerel COM numarası"><option value="">COM otomatik</option>${COM_CHOICES.filter((c) => !used.has(c)).map((c) => `<option>${c}</option>`).join("")}</select>` : ""}
-        <button class="btn btn-sm btn-primary" type="button" data-attach="${esc(x.deviceId)}">${icon("i-link")}Yerele bağla</button>`;
-      const where = x.state === "attached" ? `<div class="dev-state">${icon("i-check")}Yerelde <span class="mono">${esc(x.localPort || "")}</span></div>` : "";
+      if (x.state === "attached") side = `<button class="btn sm" type="button" data-detach="${esc(x.deviceId)}">${icon("i-unlink")}Bırak</button>`;
+      else if (busy) side = `<span class="st accent">${x.state === "attaching" ? "Bağlanıyor…" : "Bırakılıyor…"}</span>`;
+      else if (x.state === "busy") side = `<span class="st warn">Meşgul</span>`;
+      else if (x.state === "unsupported") side = `<span class="st">Desteklenmiyor</span>`;
+      else if (!ok) side = `<span class="st err">Sürücü yok</span>`;
+      else side = `${x.kind === "serial" ? `<select class="input" data-com="${esc(x.deviceId)}" aria-label="${esc(x.name)} için yerel COM numarası"><option value="">COM otomatik</option>${COM_CHOICES.filter((c) => !used.has(c)).map((c) => `<option${keepSel[x.deviceId] === c ? " selected" : ""}>${c}</option>`).join("")}</select>` : ""}
+        <button class="btn sm primary" type="button" data-attach="${esc(x.deviceId)}">${icon("i-link")}Bağla</button>`;
+      const where = x.state === "attached" ? `<div class="dev-state">${icon("i-check")}Bu bilgisayarda <span class="num">${esc(x.localPort || "")}</span></div>` : "";
       return `<li class="dev ${x.state === "attached" ? "attached" : ""}">
         ${icon(x.kind === "usb" ? "i-usb" : "i-serial")}
         <div class="dev-main"><b>${esc(x.name)}</b><small>${x.kind === "usb" ? "USB" : "Seri"} · ${esc(x.description || x.port || "")}</small>${where}
@@ -947,11 +1010,14 @@
         <div class="dev-side">${side}</div>
         ${busy ? `<span class="bar"></span>` : ""}
       </li>`;
-    }).join("") || `<li class="dev"><span></span><span class="empty">Uzak bilgisayarda paylaşılabilir cihaz yok.</span></li>`;
+    }).join("") || `<li class="dev"><span></span><span class="empty">Uzak bilgisayarda paylaşılabilir cihaz yok.</span></li>`, devs.map((x) => x.deviceId).join("|"));
     renderDrivers($("#devDrivers"), d.drivers);
-    const att = (d.devices || []).filter((x) => x.state === "attached").length;
-    const anyBusy = (d.devices || []).some((x) => x.state === "attaching" || x.state === "detaching");
-    $("#devLed").className = "tab-led " + (anyBusy ? "busy" : att ? "ok" : "");
+    if ((d.drivers || []).some((x) => x.status !== "ok") && !$("#devMore").dataset.auto) { $("#devMore").open = true; $("#devMore").dataset.auto = "1"; }
+    const att = devs.filter((x) => x.state === "attached");
+    const anyBusy = devs.some((x) => x.state === "attaching" || x.state === "detaching");
+    $("#devLed").className = "tab-dot " + (anyBusy ? "busy" : att.length ? "ok" : "");
+    $("#devFlow").dataset.state = anyBusy ? "busy" : att.length ? "on" : "off";
+    $("#devFlowR").textContent = att.length ? `${att.length} cihaz · ${att.map((x) => x.localPort).filter(Boolean).join(", ")}` : anyBusy ? "Bağlanıyor…" : "Bağlı cihaz yok";
   }
   $("#devList").addEventListener("click", (e) => {
     const a = e.target.closest("[data-attach]"), r = e.target.closest("[data-detach]");
@@ -974,13 +1040,14 @@
 
   // ---------- Tüneller ----------
   let tunKind = "tcp";
+  Mo.slider($("#tunKind"));
   segRadio($("#tunKind"), "kind", (v) => { tunKind = v; $("#tunForm").classList.toggle("socks", v === "socks"); if (v === "socks" && !$("#tunLocal").value) $("#tunLocal").value = "1080"; });
   $("#tunForm").addEventListener("submit", async (e) => {
     e.preventDefault(); if (!state.active) return;
     const spec = { sessionId: state.active, kind: tunKind, localPort: +($("#tunLocal").value || 0) };
     if (tunKind !== "socks") {
       spec.remoteHost = $("#tunRHost").value.trim(); spec.remotePort = +$("#tunRPort").value;
-      if (!spec.remoteHost || !spec.remotePort) { toast("Uzak host ve port girin", "warn"); return; }
+      if (!spec.remoteHost || !spec.remotePort) { toast("Uzak host ve port yazın", "warn"); return; }
     }
     try { await call("tunnel.create", spec); toast("Tünel açıldı", "success"); $("#tunRPort").value = ""; refreshTunnels(); } catch {}
   });
@@ -991,19 +1058,19 @@
     let list = []; try { list = await bridge.send("tunnel.list", { sessionId: sid }); } catch {}
     list = Array.isArray(list) ? list : [];
     $("#tunMeta").textContent = list.length || "";
-    $("#tunnelList").innerHTML = list.length ? list.map((t) => {
+    Mo.paintList($("#tunnelList"), list.length ? list.map((t) => {
       const route = t.kind === "serial" ? `:${t.localPort} → ${t.serialPort} @${t.baud || ""}` : t.kind === "socks" ? `:${t.localPort} → SOCKS5` : `:${t.localPort} → ${t.remoteHost}:${t.remotePort}`;
-      return `<li><span class="tag ${t.state === "error" ? "err" : "accent"}">${esc(String(t.kind).toUpperCase())}</span>
+      return `<li><span class="kind ${t.state === "error" ? "err" : ""}">${esc(String(t.kind).toUpperCase())}</span>
         <span class="route" title="${esc(route)}">${esc(route)}</span>
-        <button class="btn btn-icon btn-flat btn-sm" type="button" data-rm="${esc(t.tunnelId)}" aria-label="Tüneli kapat" title="Kapat">${icon("i-x")}</button>
-        <span class="meta"><span>↑ ${fmtBytes(t.bytesUp)}</span><span>↓ ${fmtBytes(t.bytesDown)}</span><span>${t.connections || 0} bağl.</span><span>${t.state === "listening" ? "dinliyor" : esc(t.state)}${t.error ? ": " + esc(t.error) : ""}</span></span></li>`;
-    }).join("") : `<li><span></span><span class="empty">Etkin tünel yok. Örnek: yerel 1502 → 10.10.0.20:502 (Modbus TCP).</span></li>`;
+        <button class="icon-btn sm" type="button" data-rm="${esc(t.tunnelId)}" aria-label="Tüneli kapat" title="Kapat">${icon("i-x")}</button>
+        <span class="meta"><span>↑ ${fmtBytes(t.bytesUp)}</span><span>↓ ${fmtBytes(t.bytesDown)}</span><span>${t.connections || 0} bağlantı</span><span>${t.state === "listening" ? "dinliyor" : esc(t.state)}${t.error ? ": " + esc(t.error) : ""}</span></span></li>`;
+    }).join("") : `<li><span class="empty">Açık tünel yok. Örnek: yerel 1502 → 10.10.0.20:502 (Modbus TCP).</span></li>`, list.map((t) => t.tunnelId).join("|") || "0");
   }
   $("#tunnelList").addEventListener("click", (e) => {
     const b = e.target.closest("[data-rm]"); if (!b) return;
     call("tunnel.remove", { sessionId: state.active, tunnelId: b.dataset.rm }).then(refreshTunnels).catch(() => {});
   });
-  setInterval(() => { if (state.active && !$("#session").hidden && !$("#pp-tunnels").hidden) refreshTunnels(); }, 2000);
+  setInterval(() => { if (state.active && !$("#session").hidden && !$("#pp-tunnels").hidden && !$("#sBody").classList.contains("no-panel")) refreshTunnels(); }, 2000);
 
   // ---------- Bilgi ----------
   function renderSessionInfo() {
@@ -1011,11 +1078,11 @@
     const s = rec.info;
     const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
     $("#sessKv").innerHTML =
-      row("Uzak ad", esc(s.remoteName || "—")) + row("Hedef", `<span class="mono">${esc(fmtTarget(s.target))}</span>`) +
-      row("İşletim sistemi", esc(s.os || "—")) + row("Yol", viaTag(s.via)) +
-      row("Süre", `<span class="mono" data-open="${rec.openedAt}">${fmtDur(Date.now() - rec.openedAt)}</span>`) +
-      row("İzinler", `<span class="tags">${permTags(s.perms)}</span>`) +
-      row("Oturum kimliği", `<span class="mono">${esc(String(s.sessionId).slice(0, 18))}</span>`);
+      row("Uzak ad", esc(s.remoteName || "—")) + row("Hedef", `<span class="num">${esc(fmtTarget(s.target))}</span>`) +
+      row("İşletim sistemi", esc(s.os || "—")) + row("Yol", esc(viaText(s.via))) +
+      row("Süre", `<span class="num" data-open="${rec.openedAt}">${fmtDur(Date.now() - rec.openedAt)}</span>`) +
+      row("İzinler", esc(permText(s.perms))) +
+      row("Oturum kimliği", `<span class="num">${esc(String(s.sessionId).slice(0, 18))}</span>`);
   }
   $("#invRefresh").addEventListener("click", () => { $("#invBox").innerHTML = `<p class="empty">Getiriliyor…</p>`; sendActive("remote.inventory"); });
   bridge.on("inventory", (d) => { const rec = state.sessions.get(state.active); if (rec) { rec.inventory = d; renderInventory(d); } });
@@ -1024,7 +1091,7 @@
     if (!d) { box.innerHTML = `<p class="empty">Henüz getirilmedi.</p>`; return; }
     const t = (rows) => `<table class="inv-t"><tbody>${rows.map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join("")}</tbody></table>`;
     const m = d.machine || {};
-    let h = `<div class="inv-h">Makine</div>` + t([["Ad", m.name], ["OS", m.os], ["Kullanıcı", m.user], ["CPU", m.cpu], ["RAM", m.ramMb ? (m.ramMb / 1024).toFixed(0) + " GB" : "—"], ["Açık kalma", m.uptimeSec ? `${m.uptimeSec / 86400 | 0} gün ${(m.uptimeSec % 86400) / 3600 | 0} sa` : "—"]]);
+    let h = `<div class="inv-h">Makine</div>` + t([["Ad", m.name], ["İşletim sistemi", m.os], ["Kullanıcı", m.user], ["İşlemci", m.cpu], ["Bellek", m.ramMb ? (m.ramMb / 1024).toFixed(0) + " GB" : "—"], ["Açık kalma", m.uptimeSec ? `${m.uptimeSec / 86400 | 0} gün ${(m.uptimeSec % 86400) / 3600 | 0} sa` : "—"]]);
     if (d.adapters?.length) h += `<div class="inv-h">Ağ kartları</div>` + t(d.adapters.map((a) => [a.name, (a.ipv4 && a.ipv4.join(", ")) || (a.up ? "IP yok" : "bağlı değil")]));
     if (d.serialPorts?.length) h += `<div class="inv-h">Seri portlar</div>` + t(d.serialPorts.map((s) => [s.name, s.description]));
     if (d.listening?.length) h += `<div class="inv-h">Dinlenen portlar</div>` + t(d.listening.slice(0, 30).map((p) => [`${p.proto} ${p.port}`, `${p.process || ""} ${p.address}`]));
@@ -1042,7 +1109,7 @@
     const d = incomingQueue[0]; if (!d) return;
     lastFocus = document.activeElement;
     const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-    $("#inWho").innerHTML = row("Bağlanan", `<b>${esc(d.remoteName || "Bilinmeyen")}</b>`) + row("Adres", `<span class="mono">${esc(d.remoteAddress || "—")}</span>`) + row("Yol", viaTag(d.via));
+    $("#inWho").innerHTML = row("Bağlanan", `<b>${esc(d.remoteName || "Bilinmeyen")}</b>`) + row("Adres", `<span class="num">${esc(d.remoteAddress || "—")}</span>`) + row("Yol", esc(viaText(d.via)));
     renderPermChecks($("#inPerms"), "ip", (state.host && state.host.settings && state.host.settings.defaultPerms) || { view: true, input: true });
     $("#incoming").hidden = false;
     $("#rejectBtn").focus();
@@ -1069,6 +1136,7 @@
   // Ayarlar
   // ======================================================================
   let curTheme = "system";
+  Mo.slider($("#themeSeg"));
   const themeSeg = segRadio($("#themeSeg"), "theme", (v) => { curTheme = v; applyTheme(v); });
   function applyTheme(t) {
     if (t === "system") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t);
@@ -1098,11 +1166,14 @@
     }
   }
   setInterval(tick, 1000);
+  setInterval(greet, 60000);
 
   // ======================================================================
   // Başlat
   // ======================================================================
   try { const t = localStorage.getItem("tme-theme"); if (t) { curTheme = t; applyTheme(t); themeSeg.set(t); } } catch {}
+  try { if (localStorage.getItem("tme-drawer") === "1") setPanel(true); } catch {}
+  greet(); showKbps();
   bridge.on("host.state", renderHost);
   bridge.on("discovery.update", renderDiscovery);
   bridge.on("toast", (d) => d && toast(d.text, d.kind));
@@ -1124,9 +1195,9 @@
     } catch {}
     try {
       const info = await bridge.send("app.info");
-      $("#appKv").innerHTML = `<div><dt>Sürüm</dt><dd class="mono">${esc(info.version || "—")}</dd></div>
+      $("#appKv").innerHTML = `<div><dt>Sürüm</dt><dd class="num">${esc(info.version || "—")}</dd></div>
         <div><dt>Makine</dt><dd>${esc(info.machineName || "—")}</dd></div><div><dt>İşletim sistemi</dt><dd>${esc(info.os || "—")}</dd></div>
-        <div><dt>Mod</dt><dd>${mock ? '<span class="tag accent">Önizleme (mock)</span>' : "Canlı"}</dd></div>`;
+        <div><dt>Mod</dt><dd>${mock ? "Önizleme (sahte veri)" : "Canlı"}</dd></div>`;
     } catch {}
   });
 })();

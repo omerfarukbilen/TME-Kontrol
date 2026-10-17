@@ -81,6 +81,62 @@ Döngü önleme: enjekte edilen çerçevenin karması kısa süre tutulur, promi
 MAC öğrenme: hedefi aynı tarafta (cihaz) bilinen unicast çerçeveler köprüye verilmez; broadcast/çok noktaya yayın her
 zaman ve biriktirilmeden iletilir (ARP gecikmesi önemli). Öncelik: `StreamData` düşük kuyrukta (bkz. §4).
 
+#### USB ve seri cihazlar (`kind:"serial-bridge"` / `kind:"usbip"`)
+Kod: `src/Tme.Core/Devices/`. **İzin:** seri için `perms.serial`, USB için `perms.usb` — karşı tarafın açık rızası
+olmadan hiçbir port/cihaz açılmaz; izin hem `HostStreamFactory`'de hem cihaz katmanında denetlenir. Reddetme mesajları
+`StreamOpenResult` hata metninde `"[kod] Türkçe açıklama"` biçimindedir; kodlar: `permission-denied`, `unsupported-host`,
+`driver-missing`, `busy`, `not-found`, `not-shared`, `failed`.
+
+```json
+{"kind":"serial-bridge","port":"COM3","baud":9600,"dataBits":8,"parity":"None","stopBits":"One","handshake":"None"}
+{"kind":"usbip","busId":"1-3"}
+```
+
+**Cihaz listesi (Control):** controller `{"type":"deviceList"}` gönderir; host `{"type":"devices","data":{...}}` ile yanıtlar
+ve envanter (SetupAPI, 2 sn yoklama) ya da uzaktan kullanım değiştikçe kendiliğinden yeniden yollar:
+```json
+{"devices":[{"deviceId":"serial:COM3","kind":"serial","name":"USB-SERIAL CH340 (COM3)","description":"COM3 · 1A86:7523",
+             "port":"COM3","vid":"1A86","pid":"7523","present":true,"inUse":false,"attachedRemote":false},
+            {"deviceId":"usb:1-3","kind":"usb","name":"USB-SERIAL CH340","busId":"1-3","vid":"1A86","pid":"7523",
+             "present":true,"inUse":false,"attachedRemote":false,"serialPort":"COM3"}],
+ "drivers":[{"id":"usbip-host","name":"USB/IP sunucu (usbipd-win)","side":"remote","status":"ok|unsupported","detail":"..."}],
+ "serial":true,"usb":false}
+```
+Yalnız izin verilen türler listelenir. `inUse` = host'ta başkası kullanıyor (bu oturumun kendi bağlantısı `attachedRemote`).
+`serialPort`: USB-seri adaptörün (FTDI/CH340/CP210x) COM karşılığı. Host, port açarak "kullanımda mı" yoklaması yapmaz
+(DTR'yi oynatıp kartları sıfırlayabilir); meşguliyet açma denemesinde `busy` olarak ortaya çıkar.
+
+**Sanal COM köprüsü (`serial-bridge`):** stream içeriği bant içi çerçevelidir: `type:u8 · len:u16 (LE) · payload`.
+
+| type | Ad | Yön | Payload |
+|---|---|---|---|
+| 0x01 | Data | iki yön | ham seri bayt |
+| 0x02 | Config | C → H | UTF-8 JSON `{"baud":19200,"dataBits":7,"parity":"Even","stopBits":"Two","handshake":"None"}` |
+| 0x03 | Lines | iki yön | `u8` bayrak: C→H çıkışlar `RTS 0x01 · DTR 0x02 · BREAK 0x04`; H→C girişler `CTS 0x10 · DSR 0x20 · RI 0x40 · DCD 0x80` |
+| 0x04 | Error | H → C | UTF-8 metin (ör. desteklenmeyen baud) |
+
+Ayar/hat değişiklikleri veriyle aynı stream'de sıralı gider (baud değişikliği önceki/sonraki baytlarla karışmaz).
+Controller bağlanınca ilk çerçeve Config'dir. Host gerçek portu StreamTarget ayarlarıyla, DTR/RTS kapalı açar; Lines ile
+uygular, `PinChanged` ile CTS/DSR/DCD bildirir.
+Controller tarafı: com0com (imzalı 2.2.2.0) çiftinin `CNCAn` ucu uygulamaya `COMx` olarak görünür, `\\.\CNCBn` ucunu TME açar
+ve com0com escape modunu (`IOCTL_SERIAL_LSRMST_INSERT` + `"c0c"` uzantısı, kaçış baytı `0xFF`) etkinleştirir: uygulamanın
+`SetCommState`'i akışa `RBR` (16, `baud:u32`) ve `RLC` (17, `StopBits·Parity·WordLength`) dizileri, `EscapeCommFunction`
+RTS/DTR'si `MST` (3) dizisi olarak (bizim CTS/DSR'miz) gelir → Config/Lines çerçevesine çevrilir. Uzak CTS/DSR, bizim
+RTS/DTR'mizle yansıtılır (com0com varsayılan pin eşlemesi RTS→CTS, DTR→DSR+DCD). Çift yoksa `setupc install PortName=COMx -`
+(COM10–COM29, yönetici gerekir). Sürücü yoksa `drivers[vcom].status = missing` + `installHint`; bağlama `driver-missing`.
+
+**USB/IP (`usbip`):** stream içeriği ham USB/IP'dir (Linux `usbip_protocol`, big-endian, sürüm `0x0111`): ilk mesaj
+`OP_REQ_IMPORT(busId)`, yanıt `OP_REP_IMPORT`, sonra `USBIP_CMD_SUBMIT/RET_SUBMIT/CMD_UNLINK/RET_UNLINK`. Host ilk mesajı
+denetler: yalnız StreamTarget'taki `busId` için `OP_REQ_IMPORT` kabul edilir (başka cihaz içe aktarılamaz; aksi halde
+`OP_REP_IMPORT status=1`). Controller tarafı 127.0.0.1'de geçici bir TCP uç noktası açar ve usbip-win2 VHCI'yi ona bağlatır
+(`usbip attach -r 127.0.0.1 -t <port> -b <busId>`); her TCP bağlantısı bir `usbip` stream'idir.
+
+**Kısıt (USB host tarafı):** Windows'ta ücretsiz ve imzalı USB/IP *sunucu* sürücüsü olarak yalnız **usbipd-win** kullanılır
+(usbip-win2 yalnız istemci/VHCI sağlar). Host'ta usbipd-win yoksa USB listesi yine SetupAPI'den gelir, `usbip-host`
+`unsupported` olur ve bağlama `[unsupported-host]` + Türkçe açıklamayla reddedilir; USB-seri adaptörler seri katmanından
+(`serial-bridge`, `serialPort` alanındaki COM) karşılanır. usbipd-win varken cihaz önce paylaşılmalıdır
+(`usbipd bind --busid X`, yönetici); host uygulaması yönetici değilse `not-shared` döner. Sürücü kurulumu bu uygulamanın işi değildir.
+
 ## 5. VideoFrame payload
 ```
 frameNo:u32 · screenW:u16 · screenH:u16 · flags:u8 · tileCount:u16 ·
