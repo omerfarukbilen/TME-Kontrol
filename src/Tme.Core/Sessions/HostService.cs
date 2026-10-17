@@ -40,7 +40,7 @@ public sealed record ShareState(
     int? LocalPort);         // açıkken WS dinleyicinin yerel portu
 
 /// <summary>Gelen bağlantı isteği (kullanıcı onayı için).</summary>
-/// <param name="Via">"direct" | "relay" | "tunnel" (WebSocket + cloudflared genel adresi).</param>
+/// <param name="Via">"direct" | "relay" | "tunnel" (WebSocket + cloudflared genel adresi) | "invite" (ters bağlantı: bu taraf davete kendisi bağlandı).</param>
 public sealed record IncomingRequest(string RequestId, string RemoteAddress, string Via);
 
 /// <summary>

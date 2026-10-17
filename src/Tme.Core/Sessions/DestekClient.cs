@@ -24,11 +24,14 @@ public sealed class DestekClient : IAsyncDisposable
 
     public event Action<DestekState>? Changed;
 
+    private static readonly Lazy<HttpMessageInvoker> DialHandler = new(InviteDns.CreateHandler);
+
     /// <param name="dial">Test için sahte taşıma; null → <see cref="WsConnector.ConnectAsync"/>.</param>
     public DestekClient(HostService host, Func<string, CancellationToken, Task<Stream>>? dial = null)
     {
         _host = host;
-        _dial = dial ?? ((url, ct) => WsConnector.ConnectAsync(url, ct));
+        // Yeni tünel adı için OS'un NXDOMAIN önbelleğine takılmamak: gerekirse DoH ile çöz (InviteDns).
+        _dial = dial ?? ((url, ct) => WsConnector.ConnectAsync(url, ct, invoker: DialHandler.Value));
         _host.IncomingRequestRaised += OnIncoming;
         _host.SessionClosed += OnSessionClosed;
     }

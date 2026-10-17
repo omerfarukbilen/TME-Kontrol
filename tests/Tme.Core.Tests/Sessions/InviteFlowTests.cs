@@ -59,6 +59,8 @@ public class InviteFlowTests
         int port = rig.Invite.ListenerPort ?? throw new Xunit.Sdk.XunitException("dinleyici yok");
         Assert.True(rig.Launcher.Started.TryPeek(out var proc));
         Assert.Equal(new[] { "tunnel", "--url", $"http://127.0.0.1:{port}", "--no-autoupdate" }, proc!.Spec.Arguments);
+        // Adres göstermeden önce tünel adının DNS'te çözülmesi beklendi.
+        Assert.Equal(new[] { new Uri(QuickUrl).Host }, rig.DnsChecked);
     }
 
     [Fact]
@@ -359,6 +361,7 @@ public class InviteFlowTests
         public required ControllerManager Controllers { get; init; } // kontrol EDEN taraf
         public required InviteService Invite { get; init; }
         public required FakeLauncher Launcher { get; init; }
+        public required List<string> DnsChecked { get; init; }
 
         public static Task<Rig> StartAsync(bool cloudflaredFound = true, HostSettings? hostSettings = null)
         {
@@ -367,12 +370,14 @@ public class InviteFlowTests
                 ? new CloudflaredLocator(() => new[] { FakeExe }, p => p == FakeExe)
                 : new CloudflaredLocator(() => new[] { @"C:\yok\cloudflared.exe" }, _ => false);
             var controllers = new ControllerManager { HandshakeTimeout = TimeSpan.FromSeconds(20) };
+            var dnsChecked = new List<string>();
             var invite = new InviteService(controllers, () => new CloudflaredManager(locator, launcher,
-                new CloudflaredOptions { StartTimeout = TimeSpan.FromSeconds(10), RestartBaseDelay = TimeSpan.FromMilliseconds(10) }));
+                new CloudflaredOptions { StartTimeout = TimeSpan.FromSeconds(10), RestartBaseDelay = TimeSpan.FromMilliseconds(10) }),
+                (h, _) => { lock (dnsChecked) dnsChecked.Add(h); return Task.FromResult(true); });
             var host = new HostService(hostSettings ?? DestekSettings());
             host.Start();
             var destek = new DestekClient(host);
-            return Task.FromResult(new Rig { Host = host, Destek = destek, Controllers = controllers, Invite = invite, Launcher = launcher });
+            return Task.FromResult(new Rig { Host = host, Destek = destek, Controllers = controllers, Invite = invite, Launcher = launcher, DnsChecked = dnsChecked });
         }
 
         public async ValueTask DisposeAsync()

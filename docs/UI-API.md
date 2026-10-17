@@ -46,7 +46,7 @@ backend → UI: `{"event": "session.state", "data": {...}}`
 | event | data |
 |---|---|
 | `host.state` | `HostState` |
-| `host.incoming` | `{requestId, remoteName, remoteAddress, via:"direct"\|"relay"\|"tunnel", permissions: Perms}` → UI onay penceresi gösterir; `permissions` = `defaultPerms` (ön seçim) |
+| `host.incoming` | `{requestId, remoteName, remoteAddress, via:"direct"\|"relay"\|"tunnel"\|"invite", permissions: Perms}` → UI onay penceresi gösterir; `permissions` = `defaultPerms` (ön seçim) |
 | `host.incoming.cancelled` | `{requestId, reason}` — istek yanıtlanmadan bitti; `reason`: `"timeout"` (onay süresi 60 sn doldu), `"peer-cancelled"` (controller vazgeçti / bağlantısı koptu; UI "Karşı taraf vazgeçti" der), `"shutdown"` (servis kapandı). UI pencereyi kapatır, kuyruktan çıkarır. Sonraki `host.respond` hata döner |
 | `session.state` | `Session` (her değişimde) |
 | `session.closed` | `{sessionId, reason}` — `reason` Türkçe, kullanıcıya gösterilir: "Karşı taraf oturumu sonlandırdı" (host kesti), "Karşı taraf uygulamayı kapattı", "Karşı taraf oturumu kapattı" (nedensiz bye), "Bağlantı koptu" (bye'sız EOF/ağ hatası), "Bağlantı bozuldu (geçersiz veri)", "Oturum kapatıldı" (yerel `client.disconnect`) |
@@ -82,7 +82,7 @@ type HostSettings = {
 type Session = {
   sessionId: string; target: string; remoteName: string; os?: string;
   state: "connecting" | "handshake" | "waiting-approval" | "connected" | "closed" | "failed";
-  via: "direct" | "relay" | "tunnel"; error?: string;
+  via: "direct" | "relay" | "tunnel" | "invite"; error?: string;
   perms: Perms; monitors: Monitor[]; monitorIndex: number;
 };
 type Monitor = { index: number; name: string; x: number; y: number; w: number; h: number; primary: boolean };
@@ -311,3 +311,93 @@ type ShareState = {
 - Mock modu: `share.*` sahte veriyle çalışır (`starting` → ~2 sn → `running` + örnek adres). `index.html?cf=missing`
   cloudflared yokmuş gibi `missing` durumunu gösterir. Bağlan kutusunda adresinde "kapali" geçen bir tünel adresi
   "ulaşılamadı" hatasını, diğerleri başarılı bağlantıyı taklit eder; paylaşım açıkken "Gelen isteği dene" isteği tünelden gelir.
+
+## 8. Davet (ters bağlantı) ve TME Destek
+
+Kontrol EDEN taraf davet oluşturur; kontrol EDİLEN tarafa yalnız **TME Destek** (tek klasör, kurulum yok, cloudflared
+yok) verilir. Edilen taraf adresi yapıştırıp "Bağlan"a basar ve bağlantıyı **dışarı doğru** kendisi kurar (port açmaz).
+Taşıma yönü rolleri değiştirmez: el sıkışmada edilen taraf yine **Host** (geçici parola/PIN + onay + izin seçimi onda),
+kontrol eden **Controller** (el sıkışmayı o başlatır). Kod: `Sessions/InviteService.cs`, `Sessions/DestekClient.cs`,
+`Sessions/InviteLink.cs`, `Sessions/InviteDns.cs`.
+
+Akış:
+1. `invite.create` → yalnız `127.0.0.1`'de WS rendezvous dinleyicisi + cloudflared hızlı tüneli. Adres
+   `https://<ad>.trycloudflare.com/r/<kod>`; ad genel DNS'te (DoH, 1.1.1.1) çözülene dek (en çok 25 sn) `starting` kalır.
+2. Edilen taraf TME Destek'te adresi yapıştırır → `wss://…/r/<kod>`. Kod doğruysa bağlantı kabul edilir (`connected`),
+   Destek ekranında PIN (geçici parola) görünür; edilen kişi PIN'i kontrol edene söyler.
+3. Kontrol eden PIN'i girer (`invite.setPassword`; `invite.create {password}` ile önceden de verilebilir) → el sıkışma
+   (`handshake`) → edilen tarafta onay penceresi (`host.incoming.via = "invite"`; onay ayardan bağımsız HER ZAMAN sorulur,
+   kalıcı parola kabul edilmez) → `waiting-approval` → onaylanırsa `active` (`sessionId` = controller oturumu).
+4. Oturum bitince (her iki taraftan) ya da iptal/hata/süre dolumunda tünel + dinleyici kapanır, kod geçersizleşir.
+
+Kurallar:
+- Kod 12 karakter (`abcdefghjkmnpqrstuvwxyz23456789`, ≈60 bit), **tek kullanımlık** (ilk geçerli bağlantı tüketir;
+  aynı adrese ikinci bağlantı 404) ve **süreli** (15 dk; bağlanılmadan dolarsa `expired`).
+- Yanlış kodlu WS isteği yükseltilmeden 404 alır; 20 yanlış denemede davet `failed` ("Çok fazla hatalı deneme").
+- Yanlış PIN / ret / karşı tarafın vazgeçmesi → `failed`, tünel kapanır; yeni davet gerekir. Edilen tarafta her
+  denemeden sonra yeni PIN üretilir. Kaba kuvvet sınırlaması (AuthThrottle) host tarafında aynen işler.
+- Aynı anda tek davet; `invite.create` öncekini kapatır. Parola değeri hiçbir yanıtta/olayda dönmez (`hasPassword`).
+
+| cmd | args | result |
+|---|---|---|
+| `invite.create` | `{password?}` | `InviteState` — en çok ~1,5 sn bekler (genelde `starting`), sonrası `invite.update`. `missing` hemen döner |
+| `invite.setPassword` | `{password}` | `InviteState` — karşı tarafın PIN'i; bağlantı gelmişse el sıkışma hemen başlar. `waiting`/`connected` dışında hata |
+| `invite.cancel` | — | `InviteState` (`cancelled`) — tünel + dinleyici kapanır; açık davet oturumu da kapanır |
+| `invite.getState` | — | `InviteState` |
+
+| event | data |
+|---|---|
+| `invite.update` | `InviteState` — her durum değişiminde; ana WebSocket açılınca da bir kez (kontrol uygulamasında) |
+
+```ts
+type InviteState = {
+  state: "idle" | "starting" | "waiting" | "connected" | "handshake" | "waiting-approval" | "active"
+       | "closed" | "expired" | "cancelled" | "failed" | "missing";
+  url: string | null;          // waiting..active: https://…/r/<kod>
+  code: string | null;
+  expiresAt: string | null;    // ISO; yalnız bağlanılmadan önce anlamlı
+  error: string | null;        // failed/expired: Türkçe açıklama
+  sessionId: string | null;    // active: client.* komutlarında kullanılacak oturum
+  remoteAddress: string | null;// bağlanan tarafın IP'si (CF-Connecting-IP)
+  hasPassword: boolean;        // PIN girildi mi (değer asla dönmez)
+  installHint: string | null;  // missing
+  installUrl: string | null;   // missing
+};
+```
+
+### TME Destek modu (`index.html?mode=destek`)
+
+`TME-Destek.exe` (ya da `TME-Kontrol.exe --destek`) aynı uygulamanın sade kabuğudur: kullanıcının `config.json`'unu
+okumaz/yazmaz; dinleyici, relay ve yerel ağ keşfi **kapalı**; onay zorunlu; kalıcı parola yok; varsayılan izinler yalnız
+ekran + klavye/fare (köprü, USB/seri, tünel onay penceresinde açıkça işaretlenirse). Köprü yalnız şu komutları kabul eder,
+diğerleri hata döner: `app.info` (`mode:"destek"`), `host.getState`, `host.respond`, `host.kick`, `destek.connect`,
+`destek.disconnect`, `destek.getState`. Arayüz: büyük adres kutusu + Bağlan → PIN → onay penceresi → kapatılamaz
+"Bu bilgisayar uzaktan kontrol ediliyor" bandı (düğmesi "Bağlantıyı kes") + büyük "Bağlantıyı kes".
+
+| cmd | args | result |
+|---|---|---|
+| `destek.connect` | `{url}` | `DestekState` — dışarı wss bağlantısı kurulunca `connected`; ulaşılamazsa `failed` + Türkçe neden. Davet adresi değilse (yol `/r/<kod>` değil, dış adres `http`) hata, bağlantı denenmez |
+| `destek.disconnect` | — | `DestekState` (`closed`) — her aşamada: bekleyen onay iptal (`host.incoming.cancelled`), açık oturum sonlandırılır |
+| `destek.getState` | — | `DestekState` |
+
+| event | data |
+|---|---|
+| `destek.update` | `DestekState` — her değişimde; ana WebSocket açılınca da bir kez (Destek modunda) |
+
+```ts
+type DestekState = {
+  state: "idle" | "connecting" | "connected" | "waiting-approval" | "active" | "closed" | "failed";
+  address: string | null;      // davet adresinin ana bilgisayar adı
+  error: string | null;        // failed: "Davet geçersiz…", "Davet adresine ulaşılamadı…", "PIN'i yanlış girdi…", "Bağlantıyı reddettiniz."
+  sessionId: string | null;    // active: host oturumu
+};
+```
+
+- Otomatik/gizli bağlanma yoktur: bağlantıyı yalnız kullanıcının "Bağlan" tıklaması başlatır; kopunca yeniden denenmez.
+- Ad çözümü: işletim sistemi "böyle bir ad yok" derse (yeni tünel adının NXDOMAIN önbelleği) ad DoH ile çözülür; TLS
+  sunucu adı ve sertifika doğrulaması değişmez.
+- WebView2 çalışma zamanı yoksa açılışta Türkçe yönlendirme gösterilir; uygulama kendisi kurulum yapmaz.
+- Dağıtım: `dotnet publish src/Tme.Destek -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist/TME-Destek`
+  → `TME-Destek.exe` + `wwwroot/` (zip: `dist/TME-Destek.zip`).
+- Mock modu: `index.html?mode=destek` (token'sız) sahte akış: geçerli biçimli `…/r/<12 karakter>` adresi → PIN → ~4 sn
+  sonra onay penceresi. Kontrol tarafında "Davet oluştur" → ~2 sn adres → ~6 sn sonra "Karşı taraf bağlandı".

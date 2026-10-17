@@ -31,6 +31,7 @@ public sealed class InviteService : IAsyncDisposable
 {
     private readonly ControllerManager _controllers;
     private readonly Func<CloudflaredManager> _cloudflaredFactory;
+    private readonly Func<string, CancellationToken, Task<bool>> _dnsReady;
     private readonly object _gate = new();
     private Invite? _cur;
     private volatile bool _disposed;
@@ -42,11 +43,17 @@ public sealed class InviteService : IAsyncDisposable
 
     public event Action<InviteState>? Changed;
 
+    /// <summary>Tünel adı genel DNS'te görünene dek en çok bu kadar beklenir (InviteDns).</summary>
+    public static readonly TimeSpan DnsWait = TimeSpan.FromSeconds(25);
+
     /// <param name="cloudflaredFactory">Test için sahte süreçli yönetici; null → gerçek cloudflared.</param>
-    public InviteService(ControllerManager controllers, Func<CloudflaredManager>? cloudflaredFactory = null)
+    /// <param name="dnsReady">Tünel adı çözülebilir mi bekleyicisi (test için anında true); null → DoH ile <see cref="InviteDns.WaitPublicAsync"/>.</param>
+    public InviteService(ControllerManager controllers, Func<CloudflaredManager>? cloudflaredFactory = null,
+        Func<string, CancellationToken, Task<bool>>? dnsReady = null)
     {
         _controllers = controllers;
         _cloudflaredFactory = cloudflaredFactory ?? (() => new CloudflaredManager());
+        _dnsReady = dnsReady ?? ((host, ct) => InviteDns.WaitPublicAsync(host, DnsWait, ct));
         _controllers.SessionClosed += OnSessionClosed;
     }
 
@@ -124,6 +131,15 @@ public sealed class InviteService : IAsyncDisposable
         using var startCts = CancellationTokenSource.CreateLinkedTokenSource(ct, inv.Cts.Token);
         try { url = await inv.Cf.StartAsync(inv.Listener.Port, startCts.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) { url = null; }
+
+        // Adres, ad genel DNS'te çözülene dek gösterilmez: karşı taraf çok erken denerse işletim sistemi
+        // "ad yok" yanıtını dakikalarca önbellekte tutar. Zaman aşımında yine gösterilir (Destek DoH'a düşer).
+        if (url is not null && Uri.TryCreate(url, UriKind.Absolute, out var pub))
+        {
+            try { await _dnsReady(pub.Host, startCts.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+            catch { }
+        }
 
         lock (_gate)
         {
