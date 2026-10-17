@@ -17,8 +17,8 @@ public sealed class Com0comEscapeParser(byte escapeChar)
 
     public abstract record Event;
     public sealed record BaudEvent(uint Baud) : Event;
-    /// <summary>SERIAL_LINE_CONTROL sırası: StopBits (0=1,1=1.5,2=2), Parity (0 N,1 O,2 E,3 M,4 S), WordLength.</summary>
-    public sealed record LineControlEvent(byte StopBits, byte Parity, byte WordLength) : Event;
+    /// <summary>com0com C0CE_INSERT_RLC sırası (cncext.h): WordLength, Parity (0 N,1 O,2 E,3 M,4 S), StopBits (0=1,1=1.5,2=2).</summary>
+    public sealed record LineControlEvent(byte WordLength, byte Parity, byte StopBits) : Event;
     /// <summary>Modem durum yazmacı: CTS 0x10, DSR 0x20, RI 0x40, DCD 0x80.</summary>
     public sealed record ModemStatusEvent(byte Msr) : Event;
 
@@ -84,6 +84,7 @@ public sealed class Com0comEndpoint : ISerialEndpoint
     private int _pendingPos;
     private SerialConfig _config = new();
     private SerialLines _lastOut = (SerialLines)0xFF;
+    private readonly List<Com0comEscapeParser.Event> _initialEvents = [];
 
     public event Action<SerialConfig>? ConfigChanged;
     public event Action<SerialLines>? LinesChanged;
@@ -110,20 +111,28 @@ public sealed class Com0comEndpoint : ISerialEndpoint
 
     private void EnableEscapeMode()
     {
-        // giriş: escapeChar(1) · "c0c\0"(4) · seçenekler:u32
+        // giriş (com0com include/cncext.h): escapeChar(1) · "c0c\0"(4) · seçenekler:u32
         const uint opts = Native.C0CE_INSERT_ENABLE_LSR | Native.C0CE_INSERT_ENABLE_MST | Native.C0CE_INSERT_ENABLE_RBR
                           | Native.C0CE_INSERT_ENABLE_RLC | Native.C0CE_INSERT_IOCTL_GET;
         var inBuf = new byte[9];
         inBuf[0] = Escape;
         "c0c\0"u8.CopyTo(inBuf.AsSpan(1));
         BinaryPrimitives.WriteUInt32LittleEndian(inBuf.AsSpan(5), opts);
-        var outBuf = new byte[4];
-        if (!Native.DeviceIoControlSync(_handle, Native.IOCTL_SERIAL_LSRMST_INSERT, inBuf, outBuf))
+        // IOCTL_GET: sürücü güncel durumu kaçış dizileri olarak döndürür (LSR 3 + MST 3 + RBR 6 + RLC 5 bayt);
+        // tampon bundan küçükse STATUS_BUFFER_TOO_SMALL.
+        var outBuf = new byte[3 + 3 + 6 + 5];
+        if (!Native.DeviceIoControlSync(_handle, Native.IOCTL_SERIAL_LSRMST_INSERT, inBuf, outBuf, out int returned))
             throw new IOException("Sanal COM escape modu açılamadı (com0com sürümü eski olabilir): " + new Win32Exception().Message);
+        _parser.Feed(outBuf.AsSpan(0, returned), _pending, _initialEvents);
     }
 
     public async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct)
     {
+        if (_initialEvents.Count > 0) // açılıştaki durum: aboneler bağlandıktan sonra bildirilir
+        {
+            foreach (var e in _initialEvents) OnEvent(e);
+            _initialEvents.Clear();
+        }
         var raw = new byte[4096];
         while (_pendingPos >= _pending.Count)
         {
@@ -189,8 +198,9 @@ public sealed class Com0comEndpoint : ISerialEndpoint
     {
         public const uint GENERIC_READ = 0x80000000, GENERIC_WRITE = 0x40000000, OPEN_EXISTING = 3, FILE_FLAG_OVERLAPPED = 0x40000000;
         public const uint IOCTL_SERIAL_LSRMST_INSERT = 0x001B007C;
-        public const uint C0CE_INSERT_IOCTL_GET = 0x01, C0CE_INSERT_ENABLE_LSR = 0x0100, C0CE_INSERT_ENABLE_MST = 0x0200,
-            C0CE_INSERT_ENABLE_RBR = 0x0400, C0CE_INSERT_ENABLE_RLC = 0x0800;
+        // com0com include/cncext.h (2.2.2.0)
+        public const uint C0CE_INSERT_IOCTL_GET = 0x01000000, C0CE_INSERT_ENABLE_LSR = 0x01, C0CE_INSERT_ENABLE_MST = 0x02,
+            C0CE_INSERT_ENABLE_RBR = 0x0100, C0CE_INSERT_ENABLE_RLC = 0x0200;
         public const uint SETRTS = 3, CLRRTS = 4, SETDTR = 5, CLRDTR = 6;
         private const int ERROR_IO_PENDING = 997;
 
@@ -222,16 +232,16 @@ public sealed class Com0comEndpoint : ISerialEndpoint
         private static extern unsafe bool GetOverlappedResult(SafeFileHandle h, NativeOverlapped* ov, out int transferred, bool wait);
 
         /// <summary>Overlapped açılmış tutamaçta eşzamanlı DeviceIoControl.</summary>
-        public static unsafe bool DeviceIoControlSync(SafeFileHandle h, uint code, byte[] inBuf, byte[] outBuf)
+        public static unsafe bool DeviceIoControlSync(SafeFileHandle h, uint code, byte[] inBuf, byte[] outBuf, out int returned)
         {
             using var ev = new ManualResetEvent(false);
             var ov = new NativeOverlapped { EventHandle = ev.SafeWaitHandle.DangerousGetHandle() };
             fixed (byte* pi = inBuf)
             fixed (byte* po = outBuf)
             {
-                if (DeviceIoControl(h, code, pi, inBuf.Length, po, outBuf.Length, out _, &ov)) return true;
+                if (DeviceIoControl(h, code, pi, inBuf.Length, po, outBuf.Length, out returned, &ov)) return true;
                 if (Marshal.GetLastWin32Error() != ERROR_IO_PENDING) return false;
-                return GetOverlappedResult(h, &ov, out _, true);
+                return GetOverlappedResult(h, &ov, out returned, true);
             }
         }
     }

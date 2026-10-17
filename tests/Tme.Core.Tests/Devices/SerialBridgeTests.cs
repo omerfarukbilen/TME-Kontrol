@@ -103,7 +103,7 @@ public class SerialBridgeTests
         [
             0x41, 0xFF, 0x00, 0x42,                      // 'A', kaçışlı 0xFF, 'B'
             0xFF, 16, 0x00, 0xC2, 0x01, 0x00,            // RBR 115200
-            0xFF, 17, 2, 2, 7,                           // RLC: 2 stop, even, 7 bit
+            0xFF, 17, 7, 2, 2,                           // RLC: 7 bit, even, 2 stop
             0xFF, 0x03, 0x30,                            // MST: CTS|DSR
             0xFF, 0x01, 0x00, 0x43,                      // LSR + veri 'C'
             0xFF, 0x02, 0x60,                            // LSR veri yok
@@ -115,7 +115,7 @@ public class SerialBridgeTests
         Assert.Equal(new Com0comEscapeParser.Event[]
         {
             new Com0comEscapeParser.BaudEvent(115200),
-            new Com0comEscapeParser.LineControlEvent(2, 2, 7),
+            new Com0comEscapeParser.LineControlEvent(7, 2, 2),
             new Com0comEscapeParser.ModemStatusEvent(0x30),
         }, ev);
         Assert.Equal("Even", Com0comEscapeParser.ParityName(2));
