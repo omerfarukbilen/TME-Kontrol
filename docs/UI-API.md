@@ -22,7 +22,7 @@ backend → UI: `{"event": "session.state", "data": {...}}`
 | `host.getState` | — | `HostState` |
 | `host.setSettings` | `Partial<HostSettings>` | `HostState` |
 | `host.newPassword` | — | `HostState` |
-| `host.respond` | `{requestId, accept, permissions:{view,input,tunnel,serial}}` | `{}` |
+| `host.respond` | `{requestId, accept, permissions:{view,input,tunnel,serial,ether,usb}}` | `{}` (eksik izin alanı `false`) |
 | `host.kick` | `{sessionId}` | `{}` |
 | `client.connect` | `{target, password, mode:"auto"\|"direct"\|"relay"}` | `{sessionId}` (bağlanma tamamlanınca; onay bekleme sırasında `session.state` olayları gelir) |
 | `client.disconnect` | `{sessionId}` | `{}` |
@@ -45,7 +45,7 @@ backend → UI: `{"event": "session.state", "data": {...}}`
 | event | data |
 |---|---|
 | `host.state` | `HostState` |
-| `host.incoming` | `{requestId, remoteName, remoteAddress, via:"direct"\|"relay"}` → UI onay penceresi gösterir |
+| `host.incoming` | `{requestId, remoteName, remoteAddress, via:"direct"\|"relay", permissions: Perms}` → UI onay penceresi gösterir; `permissions` = `defaultPerms` (ön seçim) |
 | `session.state` | `Session` (her değişimde) |
 | `session.closed` | `{sessionId, reason}` |
 | `session.stats` | `{sessionId, fps, kbps, rttMs, frameMs}` (saniyede bir) |
@@ -57,7 +57,7 @@ backend → UI: `{"event": "session.state", "data": {...}}`
 
 ## 4. Tipler (TypeScript gösterimi)
 ```ts
-type Perms = { view: boolean; input: boolean; tunnel: boolean; serial: boolean };
+type Perms = { view: boolean; input: boolean; tunnel: boolean; serial: boolean; ether: boolean; usb: boolean }; // bkz. §6.1
 
 type HostState = {
   id: string;               // "123456789" (UI "123 456 789" diye gösterir)
@@ -66,7 +66,10 @@ type HostState = {
   relayConnected: boolean; relayAddress: string;
   lanAddresses: string[];   // ["192.168.1.20", ...]
   settings: HostSettings;
-  sessions: { sessionId: string; remoteName: string; remoteAddress: string; since: string; perms: Perms }[];
+  sessions: { sessionId: string; remoteName: string; remoteAddress: string; since: string; perms: Perms;
+              activeEther: { nicId: string; name: string }[];                       // açık Ethernet köprüleri
+              activeDevices: { deviceId: string; kind: "serial"|"usb"; name: string }[] // uzaktan kullanılan cihazlar
+            }[];
 };
 type HostSettings = {
   enabled: boolean; port: number; requireConsent: boolean;
@@ -152,17 +155,23 @@ kare→onay süresi (ağ + çözme).
 
 ---
 
-## 6. v2 eklemeleri (arayüz tarafı tanımlı; backend henüz yok)
+## 6. v2 eklemeleri
 
 Arayüz (`wwwroot/app.js`) bu komut ve olayları kullanır; mock modunda (`MockBridge`) sahte veriyle çalışır.
-Backend bunları uygulamadan önce komut "bilinmeyen komut" hatasıyla dönerse arayüz ilgili sekmede
-"Arka uç bu sürümde … desteklemiyor" der ve çökmez. Tüm komutlar oturum bazlıdır (`sessionId` zorunlu).
+Backend: `Tme.Core/Sessions/PeripheralCommands.cs` (LocalBridge'den çağrılır), oturum başına
+`ControllerPeripherals` (controller) ve `HostPeripherals` (host). Eski backend komutu "bilinmeyen komut" hatasıyla
+dönerse arayüz ilgili sekmede "Arka uç bu sürümde … desteklemiyor" der ve çökmez. Komutlar oturum bazlıdır; `sessionId`
+verilmezse tek açık oturum kullanılır (birden çok oturum varsa hata: "Oturum belirtilmedi."). Hatalar Türkçe metindir.
 
 ### 6.1 İzinler (genişletildi)
 ```ts
 type Perms = { view: boolean; input: boolean; tunnel: boolean; serial: boolean; ether: boolean; usb: boolean };
 ```
 - `ether`: Ethernet katman 2 köprüsü. `usb`: USB/IP aktarımı. `serial`: seri port (hem eski seri tünel hem v2 sanal COM).
+- Varsayılan (`HostSettings.defaultPerms`): `ether` ve `usb` **kapalı**; yalnız onay penceresinde açıkça seçilirse açılır.
+  Host tüm denetimleri oturumun onaylanmış izinlerinden yapar (izinsiz ether/usb stream'i Mux'ta reddedilir).
+- Host göstergesi: `HostState.sessions[].activeEther` / `activeDevices` doluysa host ekranı bunu oturum satırında
+  gösterir (gizleme seçeneği yoktur); değişince `host.state` olayı gelir.
 - Onay penceresinde ve `defaultPerms`'te "USB ve seri" tek anahtardır: arayüz `serial` ve `usb`'yi aynı değerle gönderir.
 - `host.respond.permissions`, `host.setSettings.defaultPerms`, `Session.perms`, `HostState.sessions[].perms` bu tipi taşır.
   Eksik alan `false` sayılır. `Session.perms`'te izin `false` ise arayüz ilgili sekmeyi (Köprü / Cihazlar / Tüneller) kapatır.
@@ -185,8 +194,8 @@ Arayüz yalnız `side:"local"` ve `missing|outdated|error` olan sürücüye "Kur
 ### 6.3 Ethernet köprüsü
 | cmd | args | result |
 |---|---|---|
-| `ether.getState` | `{sessionId}` | `EtherState` |
-| `ether.enable` | `{sessionId, remoteNicId}` | `EtherState` (genelde `state:"starting"`; tamamlanınca `ether.update`) |
+| `ether.getState` | `{sessionId}` | `EtherState` (host'tan NIC listesini de tazeler; yanıt `ether.update` ile) |
+| `ether.enable` | `{sessionId?, remoteNicId}` | `EtherState` (genelde `state:"starting"`; tamamlanınca `ether.update`). NIC listede yoksa / `bridgeable=false` / izin yoksa hata |
 | `ether.disable` | `{sessionId}` | `EtherState` (`"stopping"` → `"off"`) |
 
 | event | data |
@@ -214,7 +223,7 @@ Arayüz: herhangi bir sürücü `ok` değilse ve köprü kapalıysa aç/kapa ana
 | `device.list` | `{sessionId}` | `DeviceState` |
 | `device.attach` | `{sessionId, deviceId, localPort?: string \| null}` | `Device` (`state:"attaching"`; bitince `device.update`) |
 | `device.detach` | `{sessionId, deviceId}` | `Device` (`state:"detaching"`) |
-| `device.installDriver` | `{driverId}` | `{}` — yerel sürücü kurulumunu başlatır (UAC onayı kullanıcıda); ilerleme `device.update` / `ether.update` içindeki `drivers[].status` ile (`installing` → `ok`/`error`) |
+| `device.installDriver` | `{driverId}` | `{driverId, name, side, status, installed:false, manual:true, installHint, installUrl, message}` — **kurulum yapmaz/indirmez**; yalnız elle kurulum yönergesi döner (`message`: "… Elle kurun: …"). Arayüz bunu bilgi olarak göstermeli. Bilinmeyen `driverId` → hata |
 
 | event | data |
 |---|---|
@@ -238,6 +247,7 @@ type DeviceState = { sessionId: string; devices: Device[]; drivers: Driver[] }; 
 - Sürücü yoksa (`vcom` veya `usbip`/`usbip-host` `ok` değil) arayüz o türdeki cihazlarda "sürücü yok" gösterir ve bağlamaya izin vermez.
 
 ### 6.5 Mevcut olaylara ekler
+- `ether.update` ve `device.update` controller oturumu kapanana kadar gelir; köprü açıkken `ether.update` saniyede bir.
 - `session.stats` verisine isteğe bağlı `codec: "H.264" | "JPEG"` ve `hw: boolean` eklenebilir; arayüz göstergede "H.264 HW/SW" yazar.
 - `RemoteScreen.onStats` sayı (`fps`) **veya** `{fps, rttMs, kbps, codec, hw, frameMs}` nesnesi çağırabilir; ikisi de kabul edilir ve `session.stats` ile birleştirilir.
 - `inventory` olayı (mevcut, `ControllerManager.InventoryReceived`) aktif oturuma yazılır; veri `Inventory` tipidir.

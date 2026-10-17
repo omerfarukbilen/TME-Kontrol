@@ -14,13 +14,24 @@ namespace Tme.Core.Sessions;
 /// ve 2 sn'de bir DXGI'yi yeniden dener. Kodlama: controller H.264 destekliyorsa MF H.264 (donanım → yazılım),
 /// değilse ya da kodlayıcı kurulamazsa JPEG karo. İmleç kareye çizilmez; Control "cursor"/"cursorShape" ile gider.
 /// Uyarlama: <see cref="RateController"/> (onay RTT'si + kuyruk doluluğu → bit hızı, FPS, ölçek).
+/// Durağan ekran: yakalayıcı son kareyi GPU dokusunda saklar; anahtar kare/oturum başı/monitör ya da kalite
+/// değişiminde değişiklik olmasa da son kare yeniden kodlanır (DXGI hiç kare vermediyse doku GDI ile tohumlanır).
+/// H.264'te durağan ekranda <see cref="HeartbeatMs"/>'de bir aynı kare (neredeyse sıfır baytlık P-kare) gider;
+/// vstats'taki "idle"/"idleMs" görüntüleyicinin "donmuş mu, yalnızca durağan mı" ayrımı içindir.
 /// </summary>
 public sealed class ScreenStreamer : IDisposable
 {
     private const long DxgiRetryMs = 2000, MonitorPollMs = 500, StatsMs = 1000, CursorMinIntervalMs = 8;
     private const long MaxQueuedBytes = 4L * 1024 * 1024;
+    /// <summary>Bu süre görüntü değişmezse ekran "idle" sayılır.</summary>
+    internal const long IdleAfterMs = 1000;
+    /// <summary>Durağan ekranda H.264 canlılık karesi aralığı.</summary>
+    internal const long HeartbeatMs = 2000;
 
-    private readonly Mux _mux;
+    private readonly IVideoSink _mux;
+    private readonly Func<MonitorInfo, IGpuCapturer?> _createGpuCapturer;
+    private readonly Func<List<MonitorInfo>> _getMonitors;
+    private string? _lastDxgiError;
     private readonly RateController _rate = new();
     private Thread? _thread;
     private volatile bool _running;
@@ -36,7 +47,22 @@ public sealed class ScreenStreamer : IDisposable
     private string[]? _codecs;          // null: controller henüz bildirmedi
     private bool _codecsChanged;
 
-    public ScreenStreamer(Mux mux) => _mux = mux;
+    public ScreenStreamer(Mux mux) : this(new MuxSink(mux), null, null) { }
+
+    /// <summary>Test/gömme için: çıkış hedefi, GPU yakalayıcı fabrikası (null dönerse GDI) ve monitör listesi.</summary>
+    internal ScreenStreamer(IVideoSink sink, Func<MonitorInfo, IGpuCapturer?>? createGpuCapturer, Func<List<MonitorInfo>>? getMonitors)
+    {
+        _mux = sink;
+        _getMonitors = getMonitors ?? MonitorEnumerator.GetMonitors;
+        _createGpuCapturer = createGpuCapturer ?? CreateDxgi;
+    }
+
+    private IGpuCapturer? CreateDxgi(MonitorInfo mon)
+    {
+        var dxgi = DxgiCapturer.TryCreate(mon, out var err);
+        _lastDxgiError = err;
+        return dxgi;
+    }
 
     public event Action<IReadOnlyList<MonitorInfo>>? MonitorsChanged;
 
@@ -81,8 +107,9 @@ public sealed class ScreenStreamer : IDisposable
         Native.SetThreadDpiAwarenessContext(Native.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         var clock = Stopwatch.StartNew();
         var st = new LoopState();
-        var monitors = MonitorEnumerator.GetMonitors();
+        var monitors = _getMonitors();
         long lastMonitorPoll = 0, lastStats = 0, nextFrameAt = 0, lastCursorSent = 0;
+        long lastChange = Environment.TickCount64, lastSent = lastChange;
         bool pendingKey = true;
 
         try
@@ -110,7 +137,7 @@ public sealed class ScreenStreamer : IDisposable
                 if (now - lastMonitorPoll >= MonitorPollMs)
                 {
                     lastMonitorPoll = now;
-                    var cur = MonitorEnumerator.GetMonitors();
+                    var cur = _getMonitors();
                     if (cur.Count != monitors.Count || !cur.SequenceEqual(monitors))
                     {
                         monitors = cur;
@@ -149,7 +176,9 @@ public sealed class ScreenStreamer : IDisposable
                 {
                     lastStats = now;
                     var (kbps, fps) = _rate.Actual(now);
-                    Send(new { type = "vstats", rtt = Math.Round(_rate.SmoothRttMs), kbps, fps, targetKbps = _rate.TargetKbps, targetFps = _rate.TargetFps, scale = _rate.Scale });
+                    long idleMs = now - lastChange;
+                    Send(new { type = "vstats", rtt = Math.Round(_rate.SmoothRttMs), kbps, fps, targetKbps = _rate.TargetKbps, targetFps = _rate.TargetFps, scale = _rate.Scale,
+                        idle = idleMs >= IdleAfterMs, idleMs });
                 }
 
                 // Akış kontrolü: uçuştaki kare / kuyruk dolu → bekle
@@ -165,8 +194,9 @@ public sealed class ScreenStreamer : IDisposable
                 long interval = 1000 / Math.Max(1, targetFps);
                 if (now < nextFrameAt) { Thread.Sleep((int)Math.Min(nextFrameAt - now, 16)); continue; }
 
-                // Yakala
-                bool changed;
+                // Yakala. changed: görüntü değişti; send: değişmese de son kare kodlanacak (zorunlu/canlılık).
+                bool changed, send;
+                bool heartbeat = wantH264 && now - lastSent >= HeartbeatMs;
                 CaptureFrame gdiFrame = default;
                 if (st.Dxgi is not null)
                 {
@@ -179,23 +209,31 @@ public sealed class ScreenStreamer : IDisposable
                         pendingKey = true;
                         continue;
                     }
-                    changed = r == DxgiAcquire.NewFrame || (pendingKey && st.Dxgi.HasFrame);
+                    changed = r == DxgiAcquire.NewFrame;
+                    // Durağan/kapalı ekranda DXGI ilk kareyi hiç vermeyebilir: zorunlu kare için dokuyu tohumla.
+                    if (!changed && (pendingKey || heartbeat) && !st.Dxgi.HasFrame) st.Dxgi.EnsureFrame();
+                    send = changed || ((pendingKey || heartbeat) && st.Dxgi.HasFrame);
                 }
                 else if (st.Gdi is not null)
                 {
                     gdiFrame = st.Gdi.Capture();
-                    changed = pendingKey || !wantH264 || st.GdiChanged(gdiFrame);
-                    if (!changed) Thread.Sleep((int)Math.Min(interval, 16));
+                    // JPEG karo kendi farkını alır (değişiklik yoksa boş çıktı); tam kare karşılaştırma yalnız H.264'te.
+                    changed = wantH264 && st.GdiChanged(gdiFrame);
+                    send = changed || pendingKey || heartbeat || !wantH264;
+                    if (!send) Thread.Sleep((int)Math.Min(interval, 16));
                 }
                 else { Thread.Sleep(100); continue; }
 
-                if (!changed) continue;
+                if (changed) lastChange = now;
+                if (!send) continue;
                 nextFrameAt = now + interval;
 
                 bool sent = wantH264
                     ? EncodeH264(st, gdiFrame, ref pendingKey, maxFps)
                     : EncodeJpeg(st, gdiFrame, quality, scale, ref pendingKey);
                 if (!sent && wantH264 && st.H264Disabled) pendingKey = true; // JPEG'e geçildi: tam kare
+                if (sent) lastSent = now;
+                if (sent && st.Dxgi is null && !wantH264) lastChange = now; // GDI+JPEG: boş olmayan çıktı = değişiklik
 
                 // Ölçek değişirse sonraki karede kodlayıcı yeni boyutla kurulur (ilk kare IDR).
                 _rate.Evaluate(Environment.TickCount64, _mux.PendingNormalBytes);
@@ -210,8 +248,9 @@ public sealed class ScreenStreamer : IDisposable
     private void EnsureCapturer(LoopState st, MonitorInfo mon, long now)
     {
         if (st.Dxgi is not null || (st.Gdi is not null && now < st.NextDxgiRetry)) return;
-        var dxgi = DxgiCapturer.TryCreate(mon, out var err);
-        st.DxgiError = err;
+        _lastDxgiError = null;
+        var dxgi = _createGpuCapturer(mon);
+        st.DxgiError = dxgi is null ? _lastDxgiError ?? "GPU yakalayıcı yok" : null;
         if (dxgi is not null)
         {
             st.DisposeCapture();
@@ -337,7 +376,7 @@ public sealed class ScreenStreamer : IDisposable
             codec = enc is null ? "jpeg" : "h264",
             hw = enc?.IsHardware ?? false,
             encoder = enc?.Name ?? "JPEG karo",
-            capture = st.Dxgi is not null ? "dxgi" : "gdi",
+            capture = st.Dxgi?.Kind ?? "gdi",
             captureError = st.Dxgi is null ? st.DxgiError : null, // GDI'ya neden düşüldü
             adapter = st.Dxgi?.D3D.AdapterName ?? st.GdiD3D?.AdapterName ?? "",
             srcW, srcH,
@@ -355,7 +394,7 @@ public sealed class ScreenStreamer : IDisposable
     private sealed class LoopState
     {
         public int Monitor = -1;
-        public DxgiCapturer? Dxgi;
+        public IGpuCapturer? Dxgi;
         public GdiCapturer? Gdi;
         public long NextDxgiRetry;
         public string? DxgiError;
@@ -402,5 +441,20 @@ public sealed class ScreenStreamer : IDisposable
     {
         _running = false;
         _thread?.Join(1000);
+    }
+
+    /// <summary>Yayının çıkış hedefi (gerçekte <see cref="Mux"/>).</summary>
+    internal interface IVideoSink
+    {
+        ValueTask SendAsync(MsgType type, uint channel, ReadOnlyMemory<byte> payload, Priority prio);
+        ValueTask SendControlAsync(object message);
+        long PendingNormalBytes { get; }
+    }
+
+    private sealed class MuxSink(Mux mux) : IVideoSink
+    {
+        public ValueTask SendAsync(MsgType type, uint channel, ReadOnlyMemory<byte> payload, Priority prio) => mux.SendAsync(type, channel, payload, prio);
+        public ValueTask SendControlAsync(object message) => mux.SendControlAsync(message);
+        public long PendingNormalBytes => mux.PendingNormalBytes;
     }
 }

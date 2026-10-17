@@ -26,6 +26,7 @@ public sealed class LocalBridge : IAsyncDisposable
     private readonly HostService _host;
     private readonly ControllerManager _controllers;
     private readonly LanDiscovery _discovery = new();
+    private readonly PeripheralCommands _peripherals;
 
     public string Token { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
     public int Port { get; private set; }
@@ -37,6 +38,7 @@ public sealed class LocalBridge : IAsyncDisposable
         _config = config;
         _host = host;
         _controllers = controllers;
+        _peripherals = new PeripheralCommands(id => _controllers.Resolve(id)?.Session.Peripherals);
     }
 
     public void Start()
@@ -46,7 +48,7 @@ public sealed class LocalBridge : IAsyncDisposable
         _http.Start();
         _ = AcceptLoop();
 
-        _host.IncomingRequestRaised += req => Broadcast(new { @event = "host.incoming", data = new { requestId = req.RequestId, remoteName = req.RemoteAddress, remoteAddress = req.RemoteAddress, via = req.Via } });
+        _host.IncomingRequestRaised += req => Broadcast(new { @event = "host.incoming", data = new { requestId = req.RequestId, remoteName = req.RemoteAddress, remoteAddress = req.RemoteAddress, via = req.Via, permissions = _host.Settings.DefaultPerms } });
         _host.StateChanged += () => Broadcast(new { @event = "host.state", data = BuildHostState() });
         _host.SessionStarted += _ => Broadcast(new { @event = "host.state", data = BuildHostState() });
         _host.SessionClosed += (_, _) => Broadcast(new { @event = "host.state", data = BuildHostState() });
@@ -54,6 +56,8 @@ public sealed class LocalBridge : IAsyncDisposable
         _controllers.SessionState += s => Broadcast(new { @event = "session.state", data = s });
         _controllers.SessionClosed += (id, reason) => Broadcast(new { @event = "session.closed", data = new { sessionId = id, reason } });
         _controllers.InventoryReceived += data => Broadcast(new { @event = "inventory", data });
+        _controllers.EtherUpdated += st => Broadcast(new { @event = "ether.update", data = st });
+        _controllers.DevicesUpdated += st => Broadcast(new { @event = "device.update", data = st });
 
         _discovery.AnnounceId = _host.HostId;
         _discovery.AnnounceName = _config.DisplayName;
@@ -259,6 +263,7 @@ public sealed class LocalBridge : IAsyncDisposable
                 _host.ApplySettings();
                 return new { relayAddress = _config.RelayAddress, theme = _config.Theme, displayName = _config.DisplayName };
             default:
+                if (PeripheralCommands.Handles(cmd)) return await _peripherals.RunAsync(cmd, args, _cts.Token).ConfigureAwait(false);
                 throw new InvalidOperationException($"Bilinmeyen komut: {cmd}");
         }
     }
@@ -314,6 +319,8 @@ public sealed class LocalBridge : IAsyncDisposable
             {
                 sessionId = x.SessionId, remoteName = x.RemoteName, remoteAddress = x.RemoteAddress,
                 since = x.Since, perms = x.Perms,
+                // Host ekranı göstergesi: aktif köprü/cihaz (arayüz gizleyemez; oturum sürdükçe gösterilir).
+                activeEther = x.ActiveEther, activeDevices = x.ActiveDevices,
             }),
         };
     }

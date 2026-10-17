@@ -54,7 +54,8 @@ public class H264SessionTests(ITestOutputHelper output)
 
         var info = await videoInfo.Task.WaitAsync(TimeSpan.FromSeconds(10));
         output.WriteLine("video: " + info.GetRawText());
-        Assert.Equal("dxgi", info.GetProperty("capture").GetString());
+        // Kilitli/güvenli masaüstünde DXGI kurulamaz → GDI; her iki yolda da zorunlu IDR gelmeli.
+        Assert.Contains(info.GetProperty("capture").GetString(), new[] { "dxgi", "gdi" });
 
         var frame = await firstFrame.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.True((frame[8] & (byte)FrameFlags.Keyframe) != 0, "ilk H.264 karesi IDR değil");

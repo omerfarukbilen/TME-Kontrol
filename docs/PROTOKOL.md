@@ -75,6 +75,19 @@ Uzak bilgisayarın bir fiziksel NIC'ini yerelde sanal bir ağ kartı (TAP-Window
 İzin: yalnızca karşı tarafın açık rızasıyla (`perms.ether`); izin yoksa `StreamOpenResult` ok=0 ile reddedilir.
 `nicId`: host'un döndürdüğü NIC listesindeki kimlik (Npcap aygıt adı). Wi-Fi NIC'leri köprülenemez (`bridgeable=false`).
 
+**NIC envanteri (Control):** controller `{"type":"etherInventory"}` gönderir (welcome'da `permissions.ether=true` ise
+kendiliğinden, ayrıca arayüz `ether.getState` istediğinde); host yanıtlar:
+```json
+{"type":"etherInventory","data":{"allowed":true,
+  "nics":[{"id":"\Device\NPF_{GUID}","name":"Ethernet","description":"Intel I219-V","mac":"00:11:22:33:44:55",
+           "ipv4":["192.168.1.20"],"speedMbps":1000,"up":true,"bridgeable":true,"reason":null}],
+  "drivers":[{"id":"npcap","name":"Npcap","side":"remote","status":"ok|missing|error|unsupported","version":"...","detail":null,"installUrl":"..."}]}}
+```
+İzin yoksa `{"allowed":false,"nics":[],"drivers":[]}` — NIC listesi sızmaz. Controller bunu yerel `tap` sürücü durumuyla
+birleştirip arayüze `EtherState` olarak verir (UI-API §6.3).
+**Host göstergesi:** açık her ether stream'i ve uzaktan kullanılan her seri/USB cihaz host arayüzünde oturum satırında
+(`host.state.sessions[].activeEther / activeDevices`) gösterilir; stream kapanınca düşer.
+
 Stream içinde her Ethernet çerçevesi iki yönde `len:u16` · `frame` olarak çerçevelenir (`len` = ham L2 çerçeve uzunluğu,
 maks. 1522). Host tarafı seçilen NIC'te promiscuous yakalar + enjekte eder; controller tarafı TAP adaptörüne yazar/okur.
 Döngü önleme: enjekte edilen çerçevenin karması kısa süre tutulur, promiscuous yakalamada aynı çerçeve görülürse elenir.
@@ -183,15 +196,21 @@ Controller → Host:
   1000–20000, varsayılan 10000 — H.264 uyarlamasının üst sınırları; `jpeg` yalnız JPEG karoda)
 - `{"type":"keyframe"}` — JPEG: tam kare; H.264: IDR
 - `{"type":"inventory"}` → host `{"type":"inventory","data":{...}}` (bkz. UI-API)
+- `{"type":"etherInventory"}` → host `{"type":"etherInventory","data":{...}}` (bkz. §4)
+- `{"type":"deviceList"}` → host `{"type":"devices","data":{...}}` (bkz. §4)
 - `{"type":"clipboard","text":"..."}`
 - `{"type":"bye"}`
 
 Host → Controller:
-- `{"type":"welcome","name":"HOST-PC","os":"Windows 11 ...","permissions":{"view":true,"input":true,"tunnel":true,"serial":true},"monitors":[{"index":0,"name":"\\\\.\\DISPLAY1","x":0,"y":0,"w":1920,"h":1080,"primary":true}]}`
+- `{"type":"welcome","name":"HOST-PC","os":"Windows 11 ...","permissions":{"view":true,"input":true,"tunnel":true,"serial":true,"ether":false,"usb":false},"monitors":[{"index":0,"name":"\\\\.\\DISPLAY1","x":0,"y":0,"w":1920,"h":1080,"primary":true}]}`
 - `{"type":"monitors","monitors":[...]}` (değişince)
 - `{"type":"inventory","data":{...}}`
 - `{"type":"clipboard","text":"..."}`
-- `{"type":"permissions",...}`
+- `{"type":"permissions","permissions":{...}}` — izinler değişirse (aynı şekil; şu an host oturum içinde değiştirmez).
+  İzinler oturum kurulurken kullanıcının onay penceresinde seçtiğidir; `ether` ve `usb` varsayılan kapalıdır. v1 host'ta
+  olmayan alan `false` sayılır.
+- `{"type":"etherInventory","data":{...}}` (bkz. §4 Ethernet köprüsü)
+- `{"type":"devices","data":{...}}` (bkz. §4 USB ve seri cihazlar)
 - `{"type":"video","codec":"h264"|"jpeg","hw":true,"encoder":"NVIDIA H.264 Encoder MFT","capture":"dxgi"|"gdi","captureError":null,"adapter":"...","srcW":1920,"srcH":1080,"w":1920,"h":1080}`
   — codec/kodlayıcı/yakalayıcı değişince. `w,h` kodlanan boyut; `srcW,srcH` monitör pikseli.
 - `{"type":"vstats","rtt":18,"kbps":4200,"fps":58,"targetKbps":8000,"targetFps":60,"scale":1.0}` — saniyede bir.

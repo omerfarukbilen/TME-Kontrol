@@ -147,6 +147,8 @@ public sealed class HostService : IAsyncDisposable
                 _ = s.DisposeAsync();
                 StateChanged?.Invoke();
             };
+            // Aktif köprü/cihaz değişimi host.state ile göstergeye gider (gizlenemez).
+            session.PeripheralsChanged += _ => StateChanged?.Invoke();
             _sessions[session.SessionId] = session;
             session.Start();
             SessionStarted?.Invoke(session);

@@ -219,8 +219,12 @@ public sealed class H264Encoder : IDisposable
     {
         if (_api is null) return;
         _api.SetBool(CodecApi.AVLowLatencyMode, true);
-        _api.SetUInt32(CodecApi.AVEncCommonRateControlMode, CodecApi.RateCbr);
+        // Tepe sınırlı VBR: CBR durağan ekranda bit hızını dolgu ve gereksiz iyileştirme bitleriyle doldurur
+        // (aynı karenin tekrarı ~bitrate/fps bayt). Desteklenmezse CBR.
+        if (!_api.SetUInt32(CodecApi.AVEncCommonRateControlMode, CodecApi.RatePeakConstrainedVbr))
+            _api.SetUInt32(CodecApi.AVEncCommonRateControlMode, CodecApi.RateCbr);
         _api.SetUInt32(CodecApi.AVEncCommonMeanBitRate, (uint)(BitrateKbps * 1000));
+        _api.SetUInt32(CodecApi.AVEncCommonMaxBitRate, (uint)(BitrateKbps * 1000));
         _api.SetUInt32(CodecApi.AVEncMPVDefaultBPictureCount, 0);
         _api.SetUInt32(CodecApi.AVEncMPVGOPSize, (uint)(_fps * 30)); // IDR istek üzerine; periyodik olan seyrek
         // Arabellek ~ 1 kare süresi kadar → kare boyutu dalgalanması ve kuyruk gecikmesi sınırlı kalır
@@ -244,6 +248,7 @@ public sealed class H264Encoder : IDisposable
         BitrateKbps = kbps;
         if (_api is null) return false;
         bool ok = _api.SetUInt32(CodecApi.AVEncCommonMeanBitRate, (uint)(kbps * 1000));
+        _api.SetUInt32(CodecApi.AVEncCommonMaxBitRate, (uint)(kbps * 1000));
         _api.SetUInt32(CodecApi.AVEncCommonBufferSize, (uint)(kbps * 1000 / Math.Max(1, _fps) * 2));
         return ok;
     }
@@ -373,6 +378,7 @@ public sealed class H264Encoder : IDisposable
     /// <summary>IDR'de SPS/PPS yoksa önbellektekini başa ekler (WebCodecs Annex B anahtar karede ister).</summary>
     private EncodedFrame Finish(byte[] data, long ts)
     {
+        data = AnnexB.StripFiller(data); // CBR dolgusu (NAL 12) kod çözücüye bilgi taşımaz; durağan ekranda baskın
         bool idr = AnnexB.IsIdr(data);
         if (idr)
         {

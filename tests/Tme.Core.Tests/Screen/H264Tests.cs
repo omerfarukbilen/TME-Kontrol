@@ -76,23 +76,52 @@ public class H264Tests(ITestOutputHelper output)
         Assert.Equal(mon.W, cap.Width);
         Assert.Equal(mon.H, cap.Height);
 
-        // İlk Acquire tüm masaüstünü verir.
+        // Etkin ekranda ilk Acquire tüm masaüstünü verir; durağan/kapalı/kilitli ekranda hiç kare gelmeyebilir
+        // (sürekli zaman aşımı). Her iki durumda da EnsureFrame sonrası doku geçerli olmalı (zorunlu kare).
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         DxgiAcquire r = DxgiAcquire.NoChange;
-        for (int i = 0; i < 20 && r != DxgiAcquire.NewFrame; i++) r = cap.Acquire(100);
-        Assert.Equal(DxgiAcquire.NewFrame, r);
+        for (int i = 0; i < 5 && r != DxgiAcquire.NewFrame; i++) r = cap.Acquire(50);
+        if (r != DxgiAcquire.NewFrame) cap.EnsureFrame();
+        double captureMs = sw.Elapsed.TotalMilliseconds;
+        output.WriteLine($"ilk kare: {(r == DxgiAcquire.NewFrame ? "DXGI" : "GDI tohumu (DXGI kare vermedi)")} {captureMs:F1} ms");
+        Assert.NotEqual(DxgiAcquire.Lost, r);
+        Assert.True(cap.HasFrame);
+        Assert.Equal(r != DxgiAcquire.NewFrame, cap.Seeded);
+
+        // Değişiklik olmasa da Acquire dokuyu bozmaz; son kare tekrar kodlanabilir.
+        Assert.NotEqual(DxgiAcquire.Lost, cap.Acquire(0));
         Assert.True(cap.HasFrame);
 
         var frame = cap.MapToCpu();
         Assert.Equal(mon.W, frame.Width);
         Assert.True(frame.Stride >= frame.Width * 4);
 
-        // GPU dokusu doğrudan kodlayıcıya gidebilmeli.
-        using var enc = H264Encoder.Create(cap.D3D, cap.Width, cap.Height, cap.Width / 2, cap.Height / 2, 30, 4000, true);
+        // GPU dokusu doğrudan kodlayıcıya gidebilmeli: zorunlu IDR, sonra aynı kareden P-kareler (canlılık).
+        sw.Restart();
+        using var enc = H264Encoder.Create(cap.D3D, cap.Width, cap.Height, cap.Width, cap.Height, 30, 6000, true);
+        double createMs = sw.Elapsed.TotalMilliseconds;
         var frames = new List<EncodedFrame>();
-        Assert.True(enc.Submit(cap.Texture, 0, true, 500));
-        Drain(enc, frames, 1000);
+        var encMs = new List<double>();
+        for (int i = 0; i < 10; i++)
+        {
+            sw.Restart();
+            Assert.True(enc.Submit(cap.Texture, i * 333_333L, i == 0, 500));
+            int before = frames.Count;
+            Drain(enc, frames, 300);
+            if (frames.Count > before) encMs.Add(sw.Elapsed.TotalMilliseconds);
+            Assert.Null(enc.Error);
+        }
+        Drain(enc, frames, 500);
+        output.WriteLine($"kodlayıcı: {enc.Name} donanım={enc.IsHardware} {cap.Width}x{cap.Height}, kurulum {createMs:F0} ms");
+        output.WriteLine($"kodlama (Submit→çıktı): ilk {encMs.FirstOrDefault():F1} ms, ort {(encMs.Count > 1 ? encMs.Skip(1).Average() : 0):F1} ms");
+        output.WriteLine($"boyutlar: {string.Join(",", frames.Select(f => f.Data.Length))}");
+        output.WriteLine($"NAL: {string.Join(" | ", frames.Select(f => string.Join(",", AnnexB.Split(f.Data).Select(n => $"{n.Type}:{n.Length}"))))}");
         Assert.NotEmpty(frames);
         Assert.True(frames[0].Keyframe);
+        // Durağan karenin tekrarı neredeyse sıfır baytlık P-kare olmalı.
+        var deltas = frames.Skip(1).Where(f => !f.Keyframe).ToList();
+        Assert.NotEmpty(deltas);
+        Assert.True(deltas.Max(f => f.Data.Length) < frames[0].Data.Length / 10, "durağan P-kare beklenenden büyük");
     }
 
     [Fact]

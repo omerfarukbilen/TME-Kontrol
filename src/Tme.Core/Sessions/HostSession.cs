@@ -1,9 +1,10 @@
 using System.Text.Json;
+using Tme.Core.Devices;
+using Tme.Core.Ether;
 using Tme.Core.Input;
 using Tme.Core.Net;
 using Tme.Core.Protocol;
 using Tme.Core.Screen;
-using Tme.Core.Tunnels;
 
 namespace Tme.Core.Sessions;
 
@@ -14,7 +15,7 @@ public sealed class HostSession : IAsyncDisposable
     private readonly Perms _perms;
     private readonly ScreenStreamer _streamer;
     private readonly InputInjector _input;
-    private readonly HostStreamFactory _factory;
+    private readonly HostPeripherals _periph;
     private int _monitorIndex;
 
     public string SessionId { get; } = Guid.NewGuid().ToString("N")[..12];
@@ -23,6 +24,13 @@ public sealed class HostSession : IAsyncDisposable
     public Perms Perms => _perms;
     public DateTimeOffset Since { get; } = DateTimeOffset.UtcNow;
     public event Action<HostSession, string>? Closed;
+    /// <summary>Aktif Ethernet köprüsü / uzaktan kullanılan cihaz değişti (host ekranı göstergesi).</summary>
+    public event Action<HostSession>? PeripheralsChanged;
+
+    /// <summary>Şu an köprülenen NIC'ler (gösterge).</summary>
+    public IReadOnlyList<ActiveEtherBridge> ActiveEther => _periph.ActiveEther;
+    /// <summary>Şu an uzaktan kullanılan seri/USB cihazlar (gösterge).</summary>
+    public IReadOnlyList<ActiveDevice> ActiveDevices => _periph.ActiveDevices;
 
     public HostSession(SecureChannel channel, Perms perms, string remoteAddress)
     {
@@ -34,11 +42,9 @@ public sealed class HostSession : IAsyncDisposable
         var monitors = MonitorEnumerator.GetMonitors();
         _monitorIndex = monitors.FindIndex(m => m.Primary);
         _input = new InputInjector(monitors.ElementAtOrDefault(Math.Max(0, _monitorIndex)) ?? monitors[0]);
-        _factory = new HostStreamFactory
-        {
-            AllowTunnel = () => _perms.Tunnel,
-            AllowSerial = () => _perms.Serial,
-        };
+        // İzinler kullanıcının onayladığı (sabit) _perms'ten; Npcap yalnız ether izni varsa ve istendiğinde kullanılır.
+        _periph = new HostPeripherals(_mux, _mux, _perms, new NpcapNics());
+        _periph.ActiveChanged += () => PeripheralsChanged?.Invoke(this);
     }
 
     private readonly string _remoteAddress;
@@ -48,7 +54,7 @@ public sealed class HostSession : IAsyncDisposable
         _mux.ControlReceived += OnControl;
         _mux.MessageReceived += OnMessage;
         _mux.Closed += ex => Closed?.Invoke(this, ex?.Message ?? "kapandı");
-        if (_perms.Tunnel || _perms.Serial) _mux.StreamAcceptHandler = _factory.CreateAsync;
+        _periph.Start();
         _streamer.MonitorsChanged += OnMonitorsChanged;
         _mux.Start();
         _streamer.SetEnabled(_perms.View);
@@ -146,6 +152,7 @@ public sealed class HostSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        try { await _periph.DisposeAsync().ConfigureAwait(false); } catch { }
         _streamer.Dispose();
         await _mux.DisposeAsync().ConfigureAwait(false);
     }

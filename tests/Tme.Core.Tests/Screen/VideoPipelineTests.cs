@@ -26,6 +26,16 @@ public class VideoPipelineTests
     }
 
     [Fact]
+    public void AnnexB_Strips_Filler_Nals()
+    {
+        byte[] filler = [0, 0, 0, 1, 0x0C, 0xFF, 0xFF, 0xFF, 0x80];
+        Assert.Equal([.. PSlice], AnnexB.StripFiller([.. PSlice, .. filler]));
+        Assert.Equal([.. Sps, .. Idr], AnnexB.StripFiller([.. Sps, .. filler, .. Idr]));
+        byte[] clean = [.. Sps, .. Pps, .. Idr];
+        Assert.Same(clean, AnnexB.StripFiller(clean));
+    }
+
+    [Fact]
     public void AnnexB_Normalizes_LengthPrefixed_SequenceHeader()
     {
         // 2 bayt uzunluk önekli SPS + PPS → Annex B

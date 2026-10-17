@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using Tme.Core.Devices;
+using Tme.Core.Ether;
 using Tme.Core.Net;
 using Tme.Core.Screen;
 
@@ -16,6 +18,8 @@ public sealed class ControllerManager : IAsyncDisposable
     public event Action<object>? SessionState;   // UI'ya session.state
     public event Action<string, string>? SessionClosed; // sessionId, reason
     public event Action<JsonElement>? InventoryReceived; // host envanteri (control olayı)
+    public event Action<EtherState>? EtherUpdated;       // UI'ya ether.update
+    public event Action<DeviceState>? DevicesUpdated;    // UI'ya device.update
 
     public sealed class Entry
     {
@@ -33,6 +37,14 @@ public sealed class ControllerManager : IAsyncDisposable
 
     public IEnumerable<Entry> Sessions => _sessions.Values;
     public Entry? Get(string id) => _sessions.TryGetValue(id, out var e) ? e : null;
+
+    /// <summary>sessionId verilmişse o oturum; verilmemişse tek açık oturum (birden çoksa null).</summary>
+    public Entry? Resolve(string? id)
+    {
+        if (!string.IsNullOrEmpty(id)) return Get(id);
+        var all = _sessions.Values.ToList();
+        return all.Count == 1 ? all[0] : null;
+    }
 
     public async Task<string> ConnectAsync(string target, string password, string mode, CancellationToken ct)
     {
@@ -83,6 +95,8 @@ public sealed class ControllerManager : IAsyncDisposable
         _sessions[session.SessionId] = entry;
 
         session.ControlReceived += el => OnControl(entry, el);
+        session.Peripherals.EtherUpdated += st => EtherUpdated?.Invoke(st);
+        session.Peripherals.DevicesUpdated += st => DevicesUpdated?.Invoke(st);
         session.Closed += reason =>
         {
             entry.State = "closed";
@@ -107,6 +121,10 @@ public sealed class ControllerManager : IAsyncDisposable
                 if (el.TryGetProperty("permissions", out var pe)) entry.Perms = pe.Deserialize<Perms>() ?? Perms.ViewOnly;
                 if (el.TryGetProperty("monitors", out var m)) entry.Monitors = m.Deserialize<List<MonitorInfo>>() ?? new();
                 if (el.TryGetProperty("monitorIndex", out var mi)) entry.MonitorIndex = mi.GetInt32();
+                EmitEntry(entry, EntryId(entry));
+                break;
+            case "permissions":
+                if (el.TryGetProperty("permissions", out var pp)) entry.Perms = pp.Deserialize<Perms>() ?? entry.Perms;
                 EmitEntry(entry, EntryId(entry));
                 break;
             case "monitors":

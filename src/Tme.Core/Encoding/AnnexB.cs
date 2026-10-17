@@ -3,7 +3,23 @@ namespace Tme.Core.Codecs;
 /// <summary>H.264 Annex B bayt akışı yardımcıları (başlangıç kodu 00 00 01 / 00 00 00 01).</summary>
 public static class AnnexB
 {
-    public const int NalIdr = 5, NalSei = 6, NalSps = 7, NalPps = 8, NalAud = 9;
+    public const int NalIdr = 5, NalSei = 6, NalSps = 7, NalPps = 8, NalAud = 9, NalFiller = 12;
+
+    /// <summary>Dolgu (filler) NAL'larını çıkarır; yoksa aynı diziyi döndürür.</summary>
+    public static byte[] StripFiller(byte[] data)
+    {
+        var nals = Split(data);
+        if (!nals.Exists(n => n.Type == NalFiller)) return data;
+        var outBuf = new byte[nals.Where(n => n.Type != NalFiller).Sum(n => n.Length)];
+        int p = 0;
+        foreach (var n in nals)
+        {
+            if (n.Type == NalFiller) continue;
+            data.AsSpan(n.Start, n.Length).CopyTo(outBuf.AsSpan(p));
+            p += n.Length;
+        }
+        return outBuf;
+    }
 
     /// <summary>NAL birimlerini (başlangıç kodu dahil ofset, toplam uzunluk, tür) listeler.</summary>
     public static List<(int Start, int Length, int Type)> Split(ReadOnlySpan<byte> data)

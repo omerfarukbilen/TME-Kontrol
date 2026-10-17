@@ -15,6 +15,8 @@ public sealed class ControllerSession : IAsyncDisposable
     public string SessionId { get; } = Guid.NewGuid().ToString("N")[..12];
     public string Via { get; }
     public TunnelManager Tunnels { get; }
+    /// <summary>Ethernet köprüsü + seri/USB cihazlar (ether.* / device.* komutları).</summary>
+    public ControllerPeripherals Peripherals { get; }
 
     /// <summary>Ham VideoFrame payload'ı (docs/PROTOKOL.md §5, JPEG karo).</summary>
     public event Action<ReadOnlyMemory<byte>>? VideoFrameReceived;
@@ -31,6 +33,7 @@ public sealed class ControllerSession : IAsyncDisposable
         _mux = new Mux(channel, isHost: false);
         Via = via;
         Tunnels = new TunnelManager(_mux);
+        Peripherals = new ControllerPeripherals(SessionId, _mux, _mux);
     }
 
     /// <param name="codecs">null ise hello codec listesi içermez (host v1 gibi JPEG karo yollar).</param>
@@ -92,6 +95,7 @@ public sealed class ControllerSession : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         try { await _mux.SendControlAsync(new { type = "bye" }); } catch { }
+        try { await Peripherals.DisposeAsync().ConfigureAwait(false); } catch { }
         await Tunnels.DisposeAsync().ConfigureAwait(false);
         await _mux.DisposeAsync().ConfigureAwait(false);
     }

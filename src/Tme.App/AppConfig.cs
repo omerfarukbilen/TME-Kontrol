@@ -21,6 +21,8 @@ public sealed class AppConfig
     public bool PermInput { get; set; } = true;
     public bool PermTunnel { get; set; } = true;
     public bool PermSerial { get; set; } = true;
+    public bool PermEther { get; set; }   // varsayılan kapalı (açık rıza)
+    public bool PermUsb { get; set; }     // varsayılan kapalı (açık rıza)
 
     private static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TME-Kontrol");
     private static string FilePath => Path.Combine(Dir, "config.json");
@@ -51,7 +53,7 @@ public sealed class AppConfig
         Enabled = HostEnabled, Port = HostPort, RequireConsent = RequireConsent,
         PermanentPassword = PermanentPassword, AllowLanDiscovery = AllowLanDiscovery,
         UseRelay = UseRelay, RelayAddress = RelayAddress,
-        DefaultPerms = new Perms(PermView, PermInput, PermTunnel, PermSerial),
+        DefaultPerms = new Perms(PermView, PermInput, PermTunnel, PermSerial, PermEther, PermUsb),
     };
 
     public void FromHostSettings(HostSettings s)
@@ -61,5 +63,6 @@ public sealed class AppConfig
         UseRelay = s.UseRelay; RelayAddress = s.RelayAddress;
         PermView = s.DefaultPerms.View; PermInput = s.DefaultPerms.Input;
         PermTunnel = s.DefaultPerms.Tunnel; PermSerial = s.DefaultPerms.Serial;
+        PermEther = s.DefaultPerms.Ether; PermUsb = s.DefaultPerms.Usb;
     }
 }
