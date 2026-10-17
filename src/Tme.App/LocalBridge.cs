@@ -1,0 +1,391 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Tme.Core.Net;
+using Tme.Core.Sessions;
+using Tme.Core.Tunnels;
+
+namespace Tme.App;
+
+/// <summary>
+/// Arayüz ↔ backend yerel köprüsü. 127.0.0.1 üzerinde statik dosya + WebSocket sunar. docs/UI-API.md.
+/// </summary>
+public sealed class LocalBridge : IAsyncDisposable
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private readonly HttpListener _http = new();
+    private readonly string _wwwroot;
+    private readonly ConcurrentDictionary<Guid, WebSocket> _clients = new();
+    private readonly CancellationTokenSource _cts = new();
+
+    private readonly AppConfig _config;
+    private readonly HostService _host;
+    private readonly ControllerManager _controllers;
+    private readonly LanDiscovery _discovery = new();
+
+    public string Token { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+    public int Port { get; private set; }
+    public string Url => $"http://127.0.0.1:{Port}/index.html?token={Token}";
+
+    public LocalBridge(string wwwroot, AppConfig config, HostService host, ControllerManager controllers)
+    {
+        _wwwroot = wwwroot;
+        _config = config;
+        _host = host;
+        _controllers = controllers;
+    }
+
+    public void Start()
+    {
+        Port = FindFreePort();
+        _http.Prefixes.Add($"http://127.0.0.1:{Port}/");
+        _http.Start();
+        _ = AcceptLoop();
+
+        _host.IncomingRequestRaised += req => Broadcast(new { @event = "host.incoming", data = new { requestId = req.RequestId, remoteName = req.RemoteAddress, remoteAddress = req.RemoteAddress, via = req.Via } });
+        _host.StateChanged += () => Broadcast(new { @event = "host.state", data = BuildHostState() });
+        _host.SessionStarted += _ => Broadcast(new { @event = "host.state", data = BuildHostState() });
+        _host.SessionClosed += (_, _) => Broadcast(new { @event = "host.state", data = BuildHostState() });
+
+        _controllers.SessionState += s => Broadcast(new { @event = "session.state", data = s });
+        _controllers.SessionClosed += (id, reason) => Broadcast(new { @event = "session.closed", data = new { sessionId = id, reason } });
+
+        _discovery.AnnounceId = _host.HostId;
+        _discovery.AnnounceName = _config.DisplayName;
+        _discovery.AnnouncePort = _config.HostPort;
+        _discovery.Announce = _config.HostEnabled && _config.AllowLanDiscovery;
+        _discovery.PeersChanged += peers => Broadcast(new { @event = "discovery.update", data = peers });
+        _discovery.Start();
+    }
+
+    private static int FindFreePort()
+    {
+        var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        int p = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        return p;
+    }
+
+    private async Task AcceptLoop()
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            HttpListenerContext ctx;
+            try { ctx = await _http.GetContextAsync().ConfigureAwait(false); }
+            catch { break; }
+            _ = HandleContext(ctx);
+        }
+    }
+
+    private async Task HandleContext(HttpListenerContext ctx)
+    {
+        try
+        {
+            string path = ctx.Request.Url!.AbsolutePath;
+            string token = ctx.Request.QueryString["token"] ?? "";
+            if (ctx.Request.IsWebSocketRequest)
+            {
+                if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(token), Encoding.ASCII.GetBytes(Token)))
+                { ctx.Response.StatusCode = 403; ctx.Response.Close(); return; }
+                var wsCtx = await ctx.AcceptWebSocketAsync(null).ConfigureAwait(false);
+                if (path == "/view") await HandleViewSocket(wsCtx.WebSocket, ctx.Request.QueryString["session"] ?? "").ConfigureAwait(false);
+                else await HandleControlSocket(wsCtx.WebSocket).ConfigureAwait(false);
+            }
+            else
+            {
+                await ServeStatic(ctx, path).ConfigureAwait(false);
+            }
+        }
+        catch { try { ctx.Response.Abort(); } catch { } }
+    }
+
+    // ---- Statik dosyalar ----
+    private async Task ServeStatic(HttpListenerContext ctx, string path)
+    {
+        if (path is "/" or "") path = "/index.html";
+        string full = Path.GetFullPath(Path.Combine(_wwwroot, path.TrimStart('/')));
+        if (!full.StartsWith(Path.GetFullPath(_wwwroot)) || !File.Exists(full))
+        {
+            ctx.Response.StatusCode = 404; ctx.Response.Close(); return;
+        }
+        ctx.Response.ContentType = ContentType(full);
+        var bytes = await File.ReadAllBytesAsync(full).ConfigureAwait(false);
+        ctx.Response.ContentLength64 = bytes.Length;
+        await ctx.Response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
+        ctx.Response.Close();
+    }
+
+    private static string ContentType(string file) => Path.GetExtension(file).ToLowerInvariant() switch
+    {
+        ".html" => "text/html; charset=utf-8",
+        ".js" => "text/javascript; charset=utf-8",
+        ".css" => "text/css; charset=utf-8",
+        ".svg" => "image/svg+xml",
+        ".json" => "application/json",
+        ".woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    };
+
+    // ---- Kontrol WebSocket'i ----
+    private async Task HandleControlSocket(WebSocket ws)
+    {
+        var id = Guid.NewGuid();
+        _clients[id] = ws;
+        try
+        {
+            await SendJson(ws, new { @event = "host.state", data = BuildHostState() }).ConfigureAwait(false);
+            var buffer = new byte[64 * 1024];
+            var sb = new StringBuilder();
+            while (ws.State == WebSocketState.Open && !_cts.IsCancellationRequested)
+            {
+                var result = await ws.ReceiveAsync(buffer, _cts.Token).ConfigureAwait(false);
+                if (result.MessageType == WebSocketMessageType.Close) break;
+                sb.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+                if (!result.EndOfMessage) continue;
+                var text = sb.ToString(); sb.Clear();
+                await DispatchCommand(ws, text).ConfigureAwait(false);
+            }
+        }
+        catch { }
+        finally { _clients.TryRemove(id, out _); try { ws.Dispose(); } catch { } }
+    }
+
+    private async Task DispatchCommand(WebSocket ws, string text)
+    {
+        JsonElement root;
+        try { root = JsonSerializer.Deserialize<JsonElement>(text); } catch { return; }
+        int reqId = root.TryGetProperty("id", out var idEl) ? idEl.GetInt32() : 0;
+        string cmd = root.TryGetProperty("cmd", out var c) ? c.GetString() ?? "" : "";
+        var args = root.TryGetProperty("args", out var a) ? a : default;
+        try
+        {
+            var result = await RunCommand(cmd, args).ConfigureAwait(false);
+            await SendJson(ws, new { id = reqId, ok = true, result }).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await SendJson(ws, new { id = reqId, ok = false, error = ex.Message }).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<object?> RunCommand(string cmd, JsonElement args)
+    {
+        switch (cmd)
+        {
+            case "app.info":
+                return new { version = "1.0", machineName = Environment.MachineName, os = System.Runtime.InteropServices.RuntimeInformation.OSDescription };
+            case "host.getState":
+                return BuildHostState();
+            case "host.newPassword":
+                _host.RegenerateTempPassword();
+                return BuildHostState();
+            case "host.setSettings":
+                ApplyHostSettings(args);
+                return BuildHostState();
+            case "host.respond":
+            {
+                string rid = args.GetProperty("requestId").GetString()!;
+                bool accept = args.GetProperty("accept").GetBoolean();
+                var perms = args.TryGetProperty("permissions", out var pe) ? pe.Deserialize<Perms>()! : _host.Settings.DefaultPerms;
+                _host.RespondToRequest(rid, accept, perms);
+                return new { };
+            }
+            case "host.kick":
+                _host.Kick(args.GetProperty("sessionId").GetString()!);
+                return new { };
+            case "client.connect":
+            {
+                string target = args.GetProperty("target").GetString()!;
+                string password = args.GetProperty("password").GetString()!;
+                string mode = args.TryGetProperty("mode", out var m) ? m.GetString() ?? "auto" : "auto";
+                _controllers.RelayAddress = _config.RelayAddress;
+                _controllers.DisplayName = _config.DisplayName;
+                string sid = await _controllers.ConnectAsync(target, password, mode, _cts.Token).ConfigureAwait(false);
+                return new { sessionId = sid };
+            }
+            case "client.disconnect":
+                await _controllers.DisconnectAsync(args.GetProperty("sessionId").GetString()!).ConfigureAwait(false);
+                return new { };
+            case "client.selectMonitor":
+                await Session(args).Session.SelectMonitor(args.GetProperty("index").GetInt32()).ConfigureAwait(false);
+                return new { };
+            case "client.quality":
+                await Session(args).Session.SetQuality(args.GetProperty("jpeg").GetInt32(), args.GetProperty("maxFps").GetInt32(), args.GetProperty("scale").GetDouble()).ConfigureAwait(false);
+                return new { };
+            case "client.sendText":
+                await Session(args).Session.SendText(args.GetProperty("text").GetString()!).ConfigureAwait(false);
+                return new { };
+            case "client.cad":
+                await Session(args).Session.SendCad().ConfigureAwait(false);
+                return new { };
+            case "client.clipboard":
+                await Session(args).Session.SendClipboard(args.GetProperty("text").GetString()!).ConfigureAwait(false);
+                return new { };
+            case "remote.inventory":
+                await Session(args).Session.RequestInventory().ConfigureAwait(false);
+                return new { }; // envanter control olayı olarak gelir
+            case "tunnel.list":
+                return Session(args).Session.Tunnels.List();
+            case "tunnel.create":
+            {
+                var entry = Session(args);
+                var spec = args.Deserialize<TunnelSpec>()!;
+                var info = entry.Session.Tunnels.Create(spec);
+                return info;
+            }
+            case "tunnel.remove":
+            {
+                var entry = Session(args);
+                entry.Session.Tunnels.Remove(args.GetProperty("tunnelId").GetString()!);
+                return new { };
+            }
+            case "discovery.list":
+                return _discovery.Peers;
+            case "settings.get":
+                return new { relayAddress = _config.RelayAddress, theme = _config.Theme, displayName = _config.DisplayName };
+            case "settings.set":
+                if (args.TryGetProperty("relayAddress", out var ra)) _config.RelayAddress = ra.GetString() ?? "";
+                if (args.TryGetProperty("theme", out var th)) _config.Theme = th.GetString() ?? "system";
+                if (args.TryGetProperty("displayName", out var dn)) _config.DisplayName = dn.GetString() ?? Environment.MachineName;
+                _config.Save();
+                _host.Settings.RelayAddress = _config.RelayAddress;
+                _host.ApplySettings();
+                return new { relayAddress = _config.RelayAddress, theme = _config.Theme, displayName = _config.DisplayName };
+            default:
+                throw new InvalidOperationException($"Bilinmeyen komut: {cmd}");
+        }
+    }
+
+    private ControllerManager.Entry Session(JsonElement args)
+    {
+        string sid = args.GetProperty("sessionId").GetString()!;
+        return _controllers.Get(sid) ?? throw new InvalidOperationException("Oturum bulunamadı.");
+    }
+
+    private void ApplyHostSettings(JsonElement args)
+    {
+        var s = _host.Settings;
+        if (args.TryGetProperty("enabled", out var en)) s.Enabled = en.GetBoolean();
+        if (args.TryGetProperty("port", out var po)) s.Port = po.GetInt32();
+        if (args.TryGetProperty("requireConsent", out var rc)) s.RequireConsent = rc.GetBoolean();
+        if (args.TryGetProperty("permanentPassword", out var pp)) s.PermanentPassword = pp.ValueKind == JsonValueKind.Null ? null : pp.GetString();
+        if (args.TryGetProperty("allowLanDiscovery", out var ld)) s.AllowLanDiscovery = ld.GetBoolean();
+        if (args.TryGetProperty("useRelay", out var ur)) s.UseRelay = ur.GetBoolean();
+        if (args.TryGetProperty("defaultPerms", out var dp)) s.DefaultPerms = dp.Deserialize<Perms>() ?? s.DefaultPerms;
+        _config.FromHostSettings(s);
+        _config.Save();
+        _discovery.Announce = s.Enabled && s.AllowLanDiscovery;
+        _discovery.AnnounceName = _config.DisplayName;
+        _host.ApplySettings();
+    }
+
+    private object BuildHostState()
+    {
+        var lan = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up)
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+            .Where(a => a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !IPAddress.IsLoopback(a.Address))
+            .Select(a => a.Address.ToString()).Distinct().ToList();
+
+        var s = _host.Settings;
+        return new
+        {
+            id = _host.HostId,
+            password = _host.TempPassword,
+            listening = _host.Listening,
+            port = s.Port,
+            relayConnected = _host.RelayConnected,
+            relayAddress = _config.RelayAddress,
+            lanAddresses = lan,
+            settings = new
+            {
+                enabled = s.Enabled, port = s.Port, requireConsent = s.RequireConsent,
+                permanentPassword = string.IsNullOrEmpty(s.PermanentPassword) ? null : "••••",
+                defaultPerms = s.DefaultPerms, allowLanDiscovery = s.AllowLanDiscovery, useRelay = s.UseRelay,
+            },
+            sessions = _host.Sessions.Select(x => new
+            {
+                sessionId = x.SessionId, remoteName = x.RemoteName, remoteAddress = x.RemoteAddress,
+                since = x.Since, perms = x.Perms,
+            }),
+        };
+    }
+
+    // ---- Görüntüleme WebSocket'i ----
+    private async Task HandleViewSocket(WebSocket ws, string sessionId)
+    {
+        var entry = _controllers.Get(sessionId);
+        if (entry is null) { try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "no session", default); } catch { } return; }
+        var session = entry.Session;
+
+        var sendLock = new SemaphoreSlim(1, 1);
+        async void OnFrameSafe(ReadOnlyMemory<byte> payload)
+        {
+            if (ws.State != WebSocketState.Open) return;
+            await sendLock.WaitAsync().ConfigureAwait(false);
+            try { await ws.SendAsync(payload, WebSocketMessageType.Binary, true, _cts.Token).ConfigureAwait(false); }
+            catch { }
+            finally { sendLock.Release(); }
+        }
+        session.VideoFrameReceived += OnFrameSafe;
+        try
+        {
+            var buffer = new byte[16 * 1024];
+            while (ws.State == WebSocketState.Open && !_cts.IsCancellationRequested)
+            {
+                var result = await ws.ReceiveAsync(buffer, _cts.Token).ConfigureAwait(false);
+                if (result.MessageType == WebSocketMessageType.Close) break;
+                if (result.MessageType != WebSocketMessageType.Text) continue;
+                await HandleViewInput(session, Encoding.UTF8.GetString(buffer, 0, result.Count)).ConfigureAwait(false);
+            }
+        }
+        catch { }
+        finally { session.VideoFrameReceived -= OnFrameSafe; try { ws.Dispose(); } catch { } }
+    }
+
+    private async Task HandleViewInput(ControllerSession session, string text)
+    {
+        JsonElement m;
+        try { m = JsonSerializer.Deserialize<JsonElement>(text); } catch { return; }
+        if (!m.TryGetProperty("t", out var tEl)) return;
+        switch (tEl.GetString())
+        {
+            case "ack": await session.SendAck((uint)m.GetProperty("f").GetInt64()).ConfigureAwait(false); break;
+            case "mm": await session.SendMouseMove((ushort)m.GetProperty("x").GetInt32(), (ushort)m.GetProperty("y").GetInt32()).ConfigureAwait(false); break;
+            case "mb": await session.SendMouseButton((byte)m.GetProperty("b").GetInt32(), m.GetProperty("d").GetInt32() != 0).ConfigureAwait(false); break;
+            case "wh": await session.SendWheel((short)m.GetProperty("dx").GetInt32(), (short)m.GetProperty("dy").GetInt32()).ConfigureAwait(false); break;
+            case "k": await session.SendKey(m.GetProperty("code").GetString()!, m.GetProperty("d").GetInt32() != 0).ConfigureAwait(false); break;
+            case "rel": await session.ReleaseAll().ConfigureAwait(false); break;
+        }
+    }
+
+    // ---- Yayın ----
+    private void Broadcast(object msg)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(msg, Json);
+        foreach (var ws in _clients.Values)
+        {
+            if (ws.State != WebSocketState.Open) continue;
+            try { _ = ws.SendAsync(bytes, WebSocketMessageType.Text, true, _cts.Token); } catch { }
+        }
+    }
+
+    private static Task SendJson(WebSocket ws, object msg)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(msg, Json);
+        return ws.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _cts.Cancel();
+        try { _http.Stop(); } catch { }
+        await _discovery.DisposeAsync().ConfigureAwait(false);
+        _cts.Dispose();
+    }
+}
