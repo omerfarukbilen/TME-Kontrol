@@ -112,8 +112,16 @@
         case "host.respond":
           if (a.accept) {
             const req = this._lastReq || {};
-            this.host.sessions.push({ sessionId: "h" + Date.now(), remoteName: req.remoteName || "UZAK", remoteAddress: req.remoteAddress || "", since: new Date().toISOString(), perms: a.permissions });
+            const hs = { sessionId: "h" + Date.now(), remoteName: req.remoteName || "UZAK", remoteAddress: req.remoteAddress || "", since: new Date().toISOString(), perms: a.permissions, activeEther: [], activeDevices: [] };
+            this.host.sessions.push(hs);
             this._emit("host.state", this.host);
+            // Örnek: karşı taraf izin verilen köprüyü / cihazı birkaç saniye sonra kullanmaya başlar.
+            const p = a.permissions || {};
+            if (p.ether) this._later(1800, () => { hs.activeEther = [{ nicId: "nic1", name: "Ethernet 2 · Makine ağı" }]; this._emit("host.state", this.host); });
+            if (p.serial || p.usb) this._later(3000, () => {
+              hs.activeDevices = [p.usb ? { deviceId: "usb-1-3", kind: "usb", name: "PLC programlama kablosu" } : { deviceId: "ser-com3", kind: "serial", name: "USB-SERIAL CH340" }];
+              this._emit("host.state", this.host);
+            });
           }
           return {};
         case "host.kick":
@@ -194,13 +202,12 @@
         }
         case "device.installDriver": {
           const all = [...Object.values(this.dev).flatMap((s) => s.drivers), ...Object.values(this.ether).flatMap((s) => s.drivers)];
-          all.filter((d) => d.id === a.driverId).forEach((d) => (d.status = "installing"));
-          Object.values(this.dev).forEach((s) => this._emit("device.update", this._clone(s)));
-          this._later(2200, () => {
-            all.filter((d) => d.id === a.driverId).forEach((d) => { d.status = "ok"; d.version = "0.9.7"; });
-            Object.values(this.dev).forEach((s) => this._emit("device.update", this._clone(s)));
-          });
-          return {};
+          const d = all.find((x) => x.id === a.driverId);
+          if (!d) throw new Error("Bilinmeyen sürücü: " + a.driverId);
+          const url = d.installUrl || "https://github.com/vadimgrn/usbip-win2/releases";
+          return { driverId: d.id, name: d.name, side: d.side, status: d.status, installed: false, manual: true,
+            installHint: "Kurulum dosyasını indirip yönetici olarak çalıştırın, ardından bu pencereyi yeniden açın.", installUrl: url,
+            message: d.name + " otomatik kurulmaz. Elle kurun: " + url };
         }
         default: return {};
       }
@@ -241,7 +248,7 @@
       });
     }
     simulateIncoming() {
-      this._lastReq = { requestId: "r" + Date.now(), remoteName: "SERVIS-LAPTOP", remoteAddress: "85.104.22.17", via: "relay" };
+      this._lastReq = { requestId: "r" + Date.now(), remoteName: "SERVIS-LAPTOP", remoteAddress: "85.104.22.17", via: "relay", permissions: this._clone(this.host.settings.defaultPerms) };
       this._emit("host.incoming", this._lastReq);
     }
   }
@@ -335,18 +342,21 @@
   }
   const call = (cmd, args) => bridge.send(cmd, args).catch((e) => { toast(e.message, "error"); throw e; });
 
-  // İzinler: tel üzerinde {view,input,tunnel,serial,ether,usb}; arayüzde "USB ve seri" tek anahtar.
+  // İzinler: tel üzerinde 6 alan {view,input,tunnel,serial,ether,usb}; arayüzde "USB/seri cihazlar" tek anahtar
+  // (serial + usb aynı değerle gider). Köprü ve cihaz yetkileri riskli: tek satır açıklamayla ayrı gösterilir.
   const PERMS = [
     { k: "view", t: "Ekranı gör", d: "görüntü aktarılır" },
     { k: "input", t: "Klavye ve fare", d: "girdi gönderebilir" },
     { k: "tunnel", t: "Tüneller", d: "TCP / UDP / SOCKS" },
-    { k: "ether", t: "Ağ köprüsü", d: "Ethernet katman 2" },
-    { k: "devices", t: "USB ve seri", d: "cihazları kendine bağlar" },
+    { k: "ether", t: "Ağ köprüsü (Ethernet)", d: "Karşı taraf bu bilgisayarın yerel ağına doğrudan katılabilir", risk: true },
+    { k: "devices", t: "USB/seri cihazlar", d: "Takılı USB ve seri cihazlar karşı tarafa aktarılabilir", risk: true },
   ];
   const permVal = (p, k) => (k === "devices" ? !!(p && (p.serial || p.usb)) : !!(p && p[k]));
+  // Ön seçimde temkinli: cihaz anahtarı yalnız serial ve usb birlikte açıksa işaretli gelir.
+  const permPre = (p, k) => (k === "devices" ? !!(p && p.serial && p.usb) : !!(p && p[k]));
   function renderPermChecks(box, prefix, perms) {
     box.innerHTML = PERMS.map((p) => `
-      <label class="check"><input type="checkbox" id="${prefix}-${p.k}" ${permVal(perms, p.k) ? "checked" : ""}>
+      <label class="check${p.risk ? " risk" : ""}"><input type="checkbox" id="${prefix}-${p.k}" ${permPre(perms, p.k) ? "checked" : ""}>
         <span class="box">${icon("i-check")}</span><span><b>${p.t}</b><small>${p.d}</small></span></label>`).join("");
   }
   function readPermChecks(prefix) {
@@ -439,13 +449,20 @@
     if (!$("#defaultPerms").contains(document.activeElement)) renderPermChecks($("#defaultPerms"), "dp", st.defaultPerms);
     renderHostSessions();
   }
+  // Karşı tarafın bu bilgisayarda o an kullandığı köprü / cihazlar (gizlenemez).
+  function useLines(x) {
+    const out = [], eth = x.activeEther || [], dev = x.activeDevices || [];
+    if (eth.length) out.push("Ağ köprüsü açık: " + eth.map((e) => e.name || e.nicId).join(", "));
+    if (dev.length) out.push("USB/seri: " + dev.map((d) => d.name || d.deviceId).join(", ") + " kullanılıyor");
+    return out;
+  }
   function renderHostSessions() {
     const list = (state.host && state.host.sessions) || [];
     $("#hostSessMeta").textContent = list.length;
     $("#hostSessBox").hidden = list.length === 0;
     Mo.paintList($("#hostSessions"), list.map((x) => `
       <li><span class="dot ok"></span>
-        <span class="who"><b>${esc(x.remoteName || "Bilinmeyen")}</b><small><span class="num">${esc(x.remoteAddress || "")}</span> · ${esc(permText(x.perms))}</small></span>
+        <span class="who"><b>${esc(x.remoteName || "Bilinmeyen")}</b><small><span class="num">${esc(x.remoteAddress || "")}</span> · ${esc(permText(x.perms))}</small>${useLines(x).map((t) => `<span class="in-use">${esc(t)}</span>`).join("")}</span>
         <span class="num muted" data-since="${esc(x.since || "")}">${fmtDur(Date.now() - new Date(x.since || Date.now()))}</span>
         <button class="btn sm quiet-danger" data-kick="${esc(x.sessionId)}" type="button">Sonlandır</button>
       </li>`).join(""), list.map((x) => x.sessionId).join("|"));
@@ -453,6 +470,9 @@
     const band = $("#hostBand");
     band.hidden = list.length === 0;
     if (list.length) $("#hostBandWho").textContent = list.map((x) => `${x.remoteName || "?"} (${x.remoteAddress || "?"})`).join(", ");
+    const use = list.flatMap(useLines);
+    $("#hostBandUse").hidden = !use.length;
+    $("#hostBandUse").textContent = $("#hostBandUse").title = use.join(" · ");
     tick();
   }
   $("#hostSessions").addEventListener("click", (e) => {
@@ -885,21 +905,43 @@
     ok: ["Kurulu", "ok"], missing: ["Kurulu değil", "err"], outdated: ["Güncel değil", "warn"],
     installing: ["Kuruluyor…", "accent"], error: ["Hata", "err"], unsupported: ["Desteklenmiyor", "warn"],
   };
+  const drvHelp = {}; // driverId -> device.installDriver sonucu (elle kurulum yönergesi)
   function renderDrivers(ul, drivers) {
     const list = drivers || [];
+    ul._drivers = list;
     Mo.paintList(ul, list.map((d) => {
       const [txt, cls] = DRV[d.status] || [d.status, ""];
       const canInstall = (d.status === "missing" || d.status === "outdated" || d.status === "error") && d.side === "local";
       return `<li><b>${esc(d.name)}</b><span class="st ${cls}">${txt}</span>
         <small>${d.side === "remote" ? "uzak bilgisayar" : "bu bilgisayar"}${d.version ? " · v" + esc(d.version) : ""}${d.detail ? " · " + esc(d.detail) : ""}
-        ${canInstall ? ` · <button class="text-btn" type="button" data-install="${esc(d.id)}">${d.status === "outdated" ? "Güncelle" : "Kur"}</button>` : ""}
-        ${d.status === "missing" && d.side === "remote" ? " · uzak tarafta kurulmalı" : ""}</small></li>`;
+        ${canInstall ? ` · <button class="text-btn" type="button" data-install="${esc(d.id)}" aria-expanded="${drvHelp[d.id] ? "true" : "false"}">Kurulum yardımı</button>` : ""}
+        ${d.status === "missing" && d.side === "remote" ? " · uzak tarafta kurulmalı" : ""}</small>${canInstall && drvHelp[d.id] ? drvHelpHtml(drvHelp[d.id]) : ""}</li>`;
     }).join("") || `<li><span class="empty">Bilgi yok</span></li>`, list.map((d) => d.id).join("|"));
   }
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-install]"); if (!b) return;
+    const id = b.dataset.install;
+    if (drvHelp[id]) { delete drvHelp[id]; rerenderDrivers(); return; }
     b.disabled = true;
-    call("device.installDriver", { driverId: b.dataset.install }).then(() => toast("Sürücü kurulumu başlatıldı", "info")).catch(() => { b.disabled = false; });
+    call("device.installDriver", { driverId: id }).then((r) => {
+      drvHelp[id] = r || {}; rerenderDrivers();
+      toast((r && (r.message || r.installHint)) || "Bu sürücü elle kurulmalı", "info");
+    }).catch(() => { b.disabled = false; });
+  });
+  function drvHelpHtml(r) {
+    const hint = r.installHint && !(r.message || "").includes(r.installHint) ? r.installHint : "";
+    return `<div class="drv-help">${r.message ? `<p>${esc(r.message)}</p>` : ""}${hint ? `<p>${esc(hint)}</p>` : ""}
+      ${r.installUrl ? `<p class="drv-url">${(r.message || "").includes(r.installUrl) ? "" : `<span class="num">${esc(r.installUrl)}</span>`}<button class="text-btn" type="button" data-copy-url="${esc(r.installUrl)}">Bağlantıyı kopyala</button></p>` : ""}</div>`;
+  }
+  function rerenderDrivers() { ["#etherDrivers", "#devDrivers"].forEach((q) => { const ul = $(q); if (ul && ul._drivers) renderDrivers(ul, ul._drivers); }); }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-copy-url]"); if (!b) return;
+    const url = b.dataset.copyUrl, done = () => toast("Bağlantı kopyalandı; tarayıcınıza yapıştırın", "success");
+    const fallback = () => {
+      const t = document.createElement("textarea"); t.value = url; t.style.position = "fixed"; t.style.opacity = "0";
+      document.body.appendChild(t); t.select(); try { document.execCommand("copy"); done(); } catch { toast("Kopyalanamadı", "error"); } t.remove();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, fallback); else fallback();
   });
   const unsupported = (e) => /bilinmeyen|unknown|desteklen/i.test(e && e.message || "");
 
@@ -1111,7 +1153,7 @@
     lastFocus = document.activeElement;
     const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
     $("#inWho").innerHTML = row("Bağlanan", `<b>${esc(d.remoteName || "Bilinmeyen")}</b>`) + row("Adres", `<span class="num">${esc(d.remoteAddress || "—")}</span>`) + row("Yol", esc(viaText(d.via)));
-    renderPermChecks($("#inPerms"), "ip", (state.host && state.host.settings && state.host.settings.defaultPerms) || { view: true, input: true });
+    renderPermChecks($("#inPerms"), "ip", d.permissions || (state.host && state.host.settings && state.host.settings.defaultPerms) || { view: true, input: true });
     $("#incoming").hidden = false;
     $("#rejectBtn").focus();
   }

@@ -188,7 +188,7 @@ type Driver = {
   installUrl?: string;        // bilgi amaçlı; kurulum backend'in device.installDriver'ı ile başlatılır
 };
 ```
-Arayüz yalnız `side:"local"` ve `missing|outdated|error` olan sürücüye "Kur/Güncelle" bağlantısı gösterir.
+Arayüz yalnız `side:"local"` ve `missing|outdated|error` olan sürücüye "Kurulum yardımı" bağlantısı gösterir (sonuçtaki `message`/`installHint` ve `installUrl` için "Bağlantıyı kopyala").
 `side:"remote"` eksikse "uzak tarafta kurulmalı" yazar.
 
 ### 6.3 Ethernet köprüsü

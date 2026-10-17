@@ -16,7 +16,7 @@ public sealed class HostStreamFactory
     /// <summary>Seri porta izin var mı?</summary>
     public Func<bool> AllowSerial { get; init; } = () => true;
     /// <summary>Ethernet katman 2 köprüsüne izin var mı? (karşı tarafın açık rızası)</summary>
-    public Func<bool> AllowEther { get; init; } = () => true;
+    public Func<bool> AllowEther { get; init; } = () => false;
     /// <summary>Uzak fiziksel NIC sağlayıcısı (Npcap). null ise ether istekleri reddedilir.</summary>
     public INicProvider? NicProvider { get; init; }
 
