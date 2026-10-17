@@ -42,17 +42,32 @@ public sealed class LocalBridge : IAsyncDisposable
     private readonly ControllerManager _controllers;
     private readonly LanDiscovery _discovery = new();
     private readonly PeripheralCommands _peripherals;
+    private readonly InviteService? _invite;
+    private readonly DestekClient? _destek;
 
     public string Token { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
     public int Port { get; private set; }
-    public string Url => $"http://127.0.0.1:{Port}/index.html?token={Token}";
+    /// <summary>TME Destek modu: sade arayüz, yalnız davete dışarı bağlanma + onay; dinleyici/keşif/controller komutu yok.</summary>
+    public bool DestekMode => _destek is not null;
+    public string Url => $"http://127.0.0.1:{Port}/index.html?token={Token}" + (DestekMode ? "&mode=destek" : "");
 
-    public LocalBridge(string wwwroot, AppConfig config, HostService host, ControllerManager controllers)
+    /// <summary>Destek modunda kabul edilen tek komutlar (kontrol edilen tarafın arayüzü).</summary>
+    private static readonly HashSet<string> DestekCommands = new()
+    {
+        "app.info", "host.getState", "host.respond", "host.kick", "destek.connect", "destek.disconnect", "destek.getState",
+    };
+
+    /// <param name="invite">Kontrol eden taraf: davet (ters bağlantı) servisi.</param>
+    /// <param name="destek">Verilirse TME Destek modu (bkz. <see cref="DestekMode"/>).</param>
+    public LocalBridge(string wwwroot, AppConfig config, HostService host, ControllerManager controllers,
+        InviteService? invite = null, DestekClient? destek = null)
     {
         _wwwroot = wwwroot;
         _config = config;
         _host = host;
         _controllers = controllers;
+        _invite = invite;
+        _destek = destek;
         _peripherals = new PeripheralCommands(id => _controllers.Resolve(id)?.Session.Peripherals);
     }
 
@@ -79,6 +94,14 @@ public sealed class LocalBridge : IAsyncDisposable
         {
             lock (_config) { if (ConnectionHistory.SetName(_config.History, e.Target, e.RemoteName)) _config.Save(); }
         };
+
+        if (_invite is not null) _invite.Changed += st => Broadcast(new { @event = "invite.update", data = st });
+        if (_destek is not null)
+        {
+            // Destek: ağda görünmez, keşif dinlemez; yalnız kullanıcının başlattığı dış bağlantı.
+            _destek.Changed += st => Broadcast(new { @event = "destek.update", data = st });
+            return;
+        }
 
         _discovery.AnnounceId = _host.HostId;
         _discovery.AnnounceName = _config.DisplayName;
@@ -166,7 +189,9 @@ public sealed class LocalBridge : IAsyncDisposable
         try
         {
             await SendJson(client, new { @event = "host.state", data = BuildHostState() }).ConfigureAwait(false);
-            await SendJson(client, new { @event = "share.update", data = _host.GetShareState() }).ConfigureAwait(false);
+            if (_destek is not null) await SendJson(client, new { @event = "destek.update", data = _destek.State }).ConfigureAwait(false);
+            else await SendJson(client, new { @event = "share.update", data = _host.GetShareState() }).ConfigureAwait(false);
+            if (_invite is not null) await SendJson(client, new { @event = "invite.update", data = _invite.GetState() }).ConfigureAwait(false);
             var buffer = new byte[64 * 1024];
             var sb = new StringBuilder();
             while (ws.State == WebSocketState.Open && !_cts.IsCancellationRequested)
@@ -206,10 +231,40 @@ public sealed class LocalBridge : IAsyncDisposable
 
     private async Task<object?> RunCommand(string cmd, JsonElement args)
     {
+        if (_destek is not null && !DestekCommands.Contains(cmd))
+            throw new InvalidOperationException($"Bu komut TME Destek'te kullanılamaz: {cmd}");
         switch (cmd)
         {
+            case "invite.create":
+            {
+                var inv = _invite ?? throw new InvalidOperationException("Davet bu uygulamada kullanılamaz.");
+                string? pwd = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("password", out var ip) && ip.ValueKind == JsonValueKind.String ? ip.GetString() : null;
+                _controllers.DisplayName = _config.DisplayName;
+                // cloudflared adresi saniyeler sürebilir: kısa bekle, sonrası invite.update ile gelir.
+                var task = inv.CreateAsync(pwd, _cts.Token);
+                _ = task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                if (await Task.WhenAny(task, Task.Delay(ShareStartWait)).ConfigureAwait(false) == task) return await task.ConfigureAwait(false);
+                return inv.GetState();
+            }
+            case "invite.setPassword":
+                return await (_invite ?? throw new InvalidOperationException("Davet bu uygulamada kullanılamaz."))
+                    .SetPasswordAsync(args.GetProperty("password").GetString() ?? "").ConfigureAwait(false);
+            case "invite.cancel":
+                return await (_invite ?? throw new InvalidOperationException("Davet bu uygulamada kullanılamaz.")).CancelAsync().ConfigureAwait(false);
+            case "invite.getState":
+                return (_invite ?? throw new InvalidOperationException("Davet bu uygulamada kullanılamaz.")).GetState();
+            case "destek.connect":
+            {
+                var d = _destek ?? throw new InvalidOperationException("Yalnız TME Destek'te kullanılır.");
+                try { return await d.ConnectAsync(args.GetProperty("url").GetString() ?? "", _cts.Token).ConfigureAwait(false); }
+                catch (FormatException ex) { throw new InvalidOperationException(ex.Message); }
+            }
+            case "destek.disconnect":
+                return (_destek ?? throw new InvalidOperationException("Yalnız TME Destek'te kullanılır.")).Disconnect();
+            case "destek.getState":
+                return (_destek ?? throw new InvalidOperationException("Yalnız TME Destek'te kullanılır.")).State;
             case "app.info":
-                return new { version = "1.0", machineName = Environment.MachineName, os = System.Runtime.InteropServices.RuntimeInformation.OSDescription };
+                return new { version = "1.0", machineName = Environment.MachineName, os = System.Runtime.InteropServices.RuntimeInformation.OSDescription, mode = DestekMode ? "destek" : "kontrol" };
             case "host.getState":
                 return BuildHostState();
             case "host.newPassword":

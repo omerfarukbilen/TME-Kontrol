@@ -188,6 +188,74 @@
             <div class="progress-msg"><span id="connProgressText">—</span><button class="text-btn" id="connCancel" type="button">Vazgeç</button></div>
           </div>
 
+          <!-- DAVET (ters bağlantı): karşı tarafta yalnız TME Destek; o bu adrese kendisi bağlanır. -->
+          <div class="invite-open" id="inviteOpenRow">
+            <span>ya da</span>
+            <button class="text-btn" id="inviteOpen" type="button" aria-controls="invite" aria-expanded="false">Davet oluştur</button>
+            <span>karşı taraf TME Destek ile size bağlansın</span>
+          </div>
+          <section class="share invite" id="invite" data-pane="idle" hidden aria-labelledby="inviteTitle">
+            <div class="share-head">
+              <h3 class="block-title" id="inviteTitle">Davet</h3>
+              <span class="status" id="inviteStatus"><span class="dot"></span><span>Hazır</span></span>
+            </div>
+            <div class="share-card">
+              <div class="share-pane" data-pane="idle">
+                <p class="share-lead">Karşı bilgisayarda yalnız <b>TME Destek</b> gerekir; port açmaz, başka kurulum istemez. Davet adresini karşı tarafa siz iletirsiniz.</p>
+                <div class="share-actions">
+                  <button class="btn primary" id="inviteCreate" type="button"><svg class="ico"><use href="#i-link"/></svg>Davet oluştur</button>
+                  <button class="btn" id="inviteHide" type="button">Kapat</button>
+                </div>
+              </div>
+              <div class="share-pane" data-pane="starting">
+                <div class="share-wait" aria-hidden="true"><span></span></div>
+                <div class="share-row"><p class="share-lead">Davet hazırlanıyor… Cloudflare'den adres alınıyor.</p><button class="text-btn" data-invite-cancel type="button">Vazgeç</button></div>
+              </div>
+              <div class="share-pane" data-pane="waiting">
+                <span class="cap">Davet adresi</span>
+                <output class="share-url" id="inviteUrl" title="Seçip kopyalayabilirsiniz"></output>
+                <div class="invite-meta"><span>Kod <b class="num" id="inviteCode">—</b></span><span>Tek kullanımlık</span><span><span class="num" id="inviteLeft">15:00</span> içinde geçerli</span></div>
+                <div class="share-actions">
+                  <button class="btn primary" id="inviteCopy" type="button"><svg class="ico"><use href="#i-copy"/></svg>Kopyala</button>
+                  <button class="btn quiet-danger" data-invite-cancel type="button">İptal</button>
+                </div>
+                <p class="note">Karşı taraf TME Destek'i açar, bu adresi yapıştırıp “Bağlan”a basar. Bağlanınca ekranında bir PIN görür; onu size söyler.</p>
+              </div>
+              <div class="share-pane" data-pane="connected">
+                <p class="share-lead"><b>Karşı taraf bağlandı.</b> Ekranında görünen PIN'i sorun ve buraya yazın.</p>
+                <form class="invite-pin" id="invitePinForm" autocomplete="off" novalidate>
+                  <span class="pass">
+                    <svg class="ico"><use href="#i-lock"/></svg>
+                    <label class="sr" for="invitePass">Karşı tarafın PIN'i</label>
+                    <input id="invitePass" type="text" spellcheck="false" placeholder="PIN" maxlength="64" />
+                  </span>
+                  <button class="btn primary" type="submit">Bağlan</button>
+                  <button class="text-btn" data-invite-cancel type="button">İptal</button>
+                </form>
+              </div>
+              <div class="share-pane" data-pane="approval">
+                <div class="share-wait" aria-hidden="true"><span></span></div>
+                <div class="share-row"><p class="share-lead" id="inviteApprovalText">Karşı tarafın onayı bekleniyor…</p><button class="text-btn" data-invite-cancel type="button">Vazgeç</button></div>
+              </div>
+              <div class="share-pane" data-pane="active">
+                <p class="share-lead"><b>Oturum açık.</b> Bitirince davet ve tünel kendiliğinden kapanır.</p>
+                <div class="share-actions">
+                  <button class="btn primary" id="inviteGo" type="button">Oturuma git</button>
+                  <button class="btn quiet-danger" data-invite-cancel type="button">Bitir</button>
+                </div>
+              </div>
+              <div class="share-pane" data-pane="end">
+                <p class="share-lead" id="inviteEndText">Davet kapandı.</p>
+                <p class="note" id="inviteHint" hidden></p>
+                <div class="share-actions">
+                  <button class="btn primary" id="inviteAgain" type="button">Yeni davet</button>
+                  <button class="btn" id="inviteHide2" type="button">Kapat</button>
+                </div>
+              </div>
+              <p class="share-safe"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg><span>Davet tek kullanımlıktır ve 15 dakikada geçersiz olur. Bağlantıyı karşı taraf kendisi başlatır, PIN'i siz girersiniz, izinleri o onaylar.</span></p>
+            </div>
+          </section>
+
           <div class="shelf" id="openSessionsBox" hidden>
             <span class="shelf-label">Açık oturumlar</span>
             <ul class="chips" id="openSessions"></ul>
@@ -523,6 +591,54 @@
     </div>
   </div>
 </div>
+
+<!-- ===== TME DESTEK (?mode=destek): kontrol EDİLEN tarafın sade ekranı ===== -->
+<main class="destek" id="destek" data-pane="idle" hidden aria-labelledby="dTitle">
+  <div class="destek-in">
+    <p class="destek-brand"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg>TME Destek</p>
+
+    <div class="d-pane" data-pane="idle">
+      <h1 class="greet" id="dTitle">Destek için bağlanın</h1>
+      <form class="composer" id="dForm" autocomplete="off" novalidate>
+        <label class="sr" for="dUrl">Bağlantı adresi</label>
+        <input id="dUrl" class="composer-target" spellcheck="false" placeholder="Bağlantı adresini yapıştırın" />
+        <div class="composer-row">
+          <span class="d-hint">Destek veren kişinin gönderdiği adres · Ctrl+V</span>
+          <span class="grow"></span>
+          <button class="btn primary" id="dConnect" type="submit">Bağlan</button>
+        </div>
+      </form>
+      <p class="d-msg" id="dMsg" hidden></p>
+    </div>
+
+    <div class="d-pane" data-pane="connecting">
+      <h1 class="greet">Bağlanılıyor…</h1>
+      <div class="share-wait" aria-hidden="true"><span></span></div>
+      <div class="d-actions"><button class="btn" data-d-cut type="button">Vazgeç</button></div>
+    </div>
+
+    <div class="d-pane" data-pane="connected">
+      <h1 class="greet">Bağlandı</h1>
+      <p class="d-lead">Destek veren kişiye bu PIN'i söyleyin:</p>
+      <output class="d-pin num" id="dPin">—</output>
+      <p class="note">PIN'i yalnız şu an konuştuğunuz destek veren kişiye söyleyin. Girdiğinde ekranınızda izin penceresi açılır; siz izin vermeden ekranınız görünmez.</p>
+      <div class="d-actions"><button class="btn quiet-danger" data-d-cut type="button">Bağlantıyı kes</button></div>
+    </div>
+
+    <div class="d-pane" data-pane="waiting-approval">
+      <h1 class="greet">İzniniz bekleniyor</h1>
+      <p class="d-lead">Açılan pencerede neye izin vereceğinizi seçin.</p>
+      <div class="d-actions"><button class="btn quiet-danger" data-d-cut type="button">Bağlantıyı kes</button></div>
+    </div>
+
+    <div class="d-pane" data-pane="active">
+      <h1 class="greet">Uzaktan destek sürüyor</h1>
+      <dl class="kv" id="dKv"></dl>
+      <div class="d-actions"><button class="btn danger big" data-d-cut type="button"><svg class="ico"><use href="#i-power"/></svg>Bağlantıyı kes</button></div>
+    </div>
+  </div>
+  <p class="destek-safe"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg><span>Bağlantıyı yalnız siz başlatırsınız. İzin vermeden ekranınız görünmez; bağlantı sürdükçe üstte uyarı bandı durur ve her an kesebilirsiniz.</span></p>
+</main>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 

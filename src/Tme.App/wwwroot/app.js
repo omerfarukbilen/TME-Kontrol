@@ -5,6 +5,9 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const token = new URLSearchParams(location.search).get("token");
+  // TME Destek: kontrol EDİLEN tarafın sade kabuğu (yalnız davete bağlan + onay + gösterge + kes).
+  const destekMode = new URLSearchParams(location.search).get("mode") === "destek";
+  if (destekMode) { document.body.classList.add("mode-destek"); document.title = "TME Destek"; $("#destek").hidden = false; }
   // Bağlantı adresi mi (bağlantı bağlantısı): http(s)://, ws(s):// ya da *.trycloudflare.com. Backend ile aynı kural.
   function isTunnelTarget(t) {
     t = String(t || "").trim();
@@ -22,6 +25,7 @@
       this._open();
     }
     _open() {
+      // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket -- yerel köprü yalnız 127.0.0.1'de (aynı makine, token'lı); dış trafik bu soketten geçmez
       this.ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(this.token)}`);
       this.ws.onopen = () => this._ready();
       this.ws.onmessage = (e) => {
@@ -45,6 +49,7 @@
     }
     on(ev, cb) { (this.handlers[ev] = this.handlers[ev] || []).push(cb); }
     _emit(ev, data) { (this.handlers[ev] || []).forEach((cb) => cb(data)); }
+    // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket -- yerel köprü (127.0.0.1, token'lı); uzak ekran verisi buraya şifreli kanaldan çözülmüş gelir
     viewUrl(sid) { return `ws://${location.host}/view?token=${encodeURIComponent(this.token)}&session=${encodeURIComponent(sid)}`; }
     isMock() { return false; }
   }
@@ -74,6 +79,8 @@
         persistent: false, persistentUrl: null, persistentPort: 47811, localPort: null };
     }
     _shareSet(patch) { Object.assign(this.share, patch); this._emit("share.update", this._clone(this.share)); }
+    _inv(p) { this.invite = Object.assign({ state: "idle" }, this.invite, p); this._emit("invite.update", this._clone(this.invite)); return this._clone(this.invite); }
+    _ds(p) { this.destek = Object.assign({ state: "idle" }, this.destek, p); this._emit("destek.update", this._clone(this.destek)); return this._clone(this.destek); }
     on(ev, cb) { (this.handlers[ev] = this.handlers[ev] || []).push(cb); }
     _emit(ev, d) { (this.handlers[ev] || []).forEach((cb) => cb(d)); }
     viewUrl() { return "mock"; }
@@ -139,11 +146,56 @@
               hs.activeDevices = [p.usb ? { deviceId: "usb-1-3", kind: "usb", name: "PLC programlama kablosu" } : { deviceId: "ser-com3", kind: "serial", name: "USB-SERIAL CH340" }];
               this._emit("host.state", this.host);
             });
-          }
+            if (this.destek && this.destek.state === "waiting-approval") this._ds({ state: "active", sessionId: hs.sessionId });
+          } else if (this.destek && this.destek.state === "waiting-approval") this._ds({ state: "failed", error: "Bağlantıyı reddettiniz." });
           return {};
         case "host.kick":
           this.host.sessions = this.host.sessions.filter((s) => s.sessionId !== a.sessionId);
-          this._emit("host.state", this.host); return {};
+          this._emit("host.state", this.host);
+          if (this.destek && this.destek.state === "active") this._ds({ state: "closed", sessionId: null });
+          return {};
+        // ---- Davet (kontrol eden) ----
+        case "invite.getState": return this._clone(this.invite || { state: "idle" });
+        case "invite.create":
+          this._inv({ state: "starting", url: null, code: null, error: null, sessionId: null, expiresAt: null });
+          this._later(1800, () => this.invite.state === "starting" && this._inv({ state: "waiting", code: "k7mxq9pa2bcd",
+            url: "https://sakin-nehir-ornek-tepe.trycloudflare.com/r/k7mxq9pa2bcd", expiresAt: new Date(Date.now() + 900000).toISOString() }));
+          this._later(6500, () => this.invite.state === "waiting" && this._inv({ state: "connected", remoteAddress: "176.88.140.23" }));
+          return this._clone(this.invite);
+        case "invite.setPassword":
+          if (!this.invite || !["waiting", "connected"].includes(this.invite.state)) throw new Error("Parola girilecek açık bir davet yok.");
+          this._inv({ state: "waiting-approval", hasPassword: true });
+          this._later(2200, () => {
+            if (this.invite.state !== "waiting-approval") return;
+            const sid = "mockinv" + Date.now();
+            this._emit("session.state", { sessionId: sid, target: this.invite.url, remoteName: "MUHASEBE-PC", os: "Windows 11 Pro 23H2", state: "connected", via: "invite",
+              perms: { view: true, input: true, tunnel: false, serial: false, ether: false, usb: false },
+              monitors: [{ index: 0, name: "DISPLAY1", x: 0, y: 0, w: 1920, h: 1080, primary: true }], monitorIndex: 0 });
+            this._inv({ state: "active", sessionId: sid, expiresAt: null });
+          });
+          return this._clone(this.invite);
+        case "invite.cancel":
+          if (this.invite && this.invite.sessionId && this.invite.state === "active") this._emit("session.closed", { sessionId: this.invite.sessionId, reason: "davet kapatıldı" });
+          return this._inv({ state: this.invite && this.invite.state !== "idle" ? "cancelled" : "idle", url: null, code: null, expiresAt: null });
+        // ---- TME Destek (kontrol edilen) ----
+        case "destek.getState": return this._clone(this.destek || { state: "idle" });
+        case "destek.connect": {
+          if (!/\/r\/[a-z2-9]{12}\/?$/i.test(String(a.url || "").trim())) throw new Error("Bu bir davet adresi değil. Destek veren kişinin gönderdiği adresi olduğu gibi yapıştırın (…/r/ ile biten kodlu adres).");
+          const address = String(a.url).trim().replace(/^\w+:\/\//, "").split("/")[0];
+          this._ds({ state: "connecting", address, error: null, sessionId: null });
+          this._later(900, () => this.destek.state === "connecting" && this._ds({ state: "connected" }));
+          this._later(4200, () => {
+            if (this.destek.state !== "connected") return;
+            this._ds({ state: "waiting-approval" });
+            const req = this._lastReq = { requestId: "r" + Date.now(), remoteName: address, remoteAddress: address, via: "invite", permissions: { view: true, input: true, tunnel: false, serial: false, ether: false, usb: false } };
+            this._emit("host.incoming", req);
+          });
+          return this._clone(this.destek);
+        }
+        case "destek.disconnect":
+          if (this._lastReq && !this._lastReq.answered && this.destek && this.destek.state === "waiting-approval") { this._lastReq.answered = true; this._emit("host.incoming.cancelled", { requestId: this._lastReq.requestId, reason: "peer-cancelled" }); }
+          if (this.host.sessions.length) { this.host.sessions = []; this._emit("host.state", this.host); }
+          return this._ds({ state: this.destek && this.destek.state !== "idle" ? "closed" : "idle", sessionId: null });
         case "settings.get": return { relayAddress: this.host.relayAddress, theme: "system", displayName: "BENIM-PC" };
         case "settings.set": return a;
         case "discovery.list": return this.peers;
@@ -402,8 +454,8 @@
     if (isNaN(s)) return "—"; if (s < 45) return "şimdi"; if (s < 3600) return Math.round(s / 60) + " dk önce";
     if (s < 86400) return Math.round(s / 3600) + " sa önce"; return Math.round(s / 86400) + " gün önce";
   }
-  const viaText = (v) => (v === "relay" ? "Relay" : v === "direct" ? "Doğrudan" : v === "tunnel" ? "Tünel" : v || "—");
-  const viaIcon = (v) => (v === "relay" ? "i-relay" : v === "tunnel" ? "i-cloud" : "i-direct");
+  const viaText = (v) => (v === "relay" ? "Relay" : v === "direct" ? "Doğrudan" : v === "tunnel" ? "Tünel" : v === "invite" ? "Davet" : v || "—");
+  const viaIcon = (v) => (v === "relay" ? "i-relay" : v === "tunnel" || v === "invite" ? "i-cloud" : "i-direct");
 
   function toast(text, kind = "info") {
     const el = document.createElement("div");
@@ -520,6 +572,7 @@
     $("#setDiscovery").checked = !!st.allowLanDiscovery; $("#setRelay").checked = !!st.useRelay;
     if (!$("#defaultPerms").contains(document.activeElement)) renderPermChecks($("#defaultPerms"), "dp", st.defaultPerms);
     renderHostSessions();
+    if (destekMode) { renderDestekPin(); if (dState.state === "active") renderDestekKv(); }
   }
   // Karşı tarafın bu bilgisayarda o an kullandığı köprü / cihazlar (gizlenemez).
   function useLines(x) {
@@ -551,6 +604,7 @@
     const b = e.target.closest("[data-kick]"); if (b) call("host.kick", { sessionId: b.dataset.kick }).catch(() => {});
   });
   $("#hostBandKick").addEventListener("click", () => {
+    if (destekMode) { call("destek.disconnect").then(renderDestek).catch(() => {}); return; }
     ((state.host && state.host.sessions) || []).forEach((x) => call("host.kick", { sessionId: x.sessionId }).catch(() => {}));
   });
   ["setEnabled", "setConsent", "setDiscovery", "setRelay"].forEach((id) => $("#" + id).addEventListener("change", saveHostSettings));
@@ -643,6 +697,135 @@
   });
   $("#persistClear").addEventListener("click", () => shareCall("share.clearPersistent")
     .then(() => { $("#persistToken").value = ""; $("#persistUrl").value = ""; toast("Kalıcı tünel kaldırıldı", "info"); }).catch(() => {}));
+
+  // ======================================================================
+  // Davet (ters bağlantı) — kontrol eden taraf. Karşı taraf TME Destek ile bu adrese kendisi bağlanır;
+  // PIN'i burada siz girersiniz, izinleri o onaylar. docs/UI-API.md §Davet.
+  // ======================================================================
+  let invite = { state: "idle" };
+  const INVITE_PANE = { idle: "idle", starting: "starting", waiting: "waiting", connected: "connected", handshake: "approval", "waiting-approval": "approval", active: "active" };
+  const INVITE_STATUS = {
+    idle: ["", "Hazır"], starting: ["busy", "Hazırlanıyor"], waiting: ["ok", "Karşı taraf bekleniyor"], connected: ["busy", "Karşı taraf bağlandı"],
+    handshake: ["busy", "Şifreli kanal kuruluyor"], "waiting-approval": ["busy", "Onay bekleniyor"], active: ["ok", "Oturum açık"],
+    closed: ["", "Kapandı"], expired: ["warn", "Süresi doldu"], cancelled: ["", "İptal edildi"], failed: ["err", "Başarısız"], missing: ["warn", "cloudflared yok"],
+  };
+  const INVITE_END = {
+    closed: "Oturum bitti; davet ve tünel kapandı.", expired: "Davetin süresi doldu; tünel kapandı.", cancelled: "Davet iptal edildi; tünel kapandı.",
+    failed: "Davet başarısız oldu; tünel kapandı.", missing: "cloudflared bu bilgisayarda bulunamadı.",
+  };
+  const INVITE_DONE = ["idle", "closed", "expired", "cancelled", "failed", "missing"];
+  function showInvite(open) {
+    $("#invite").hidden = !open; $("#inviteOpenRow").hidden = open;
+    $("#inviteOpen").setAttribute("aria-expanded", open);
+  }
+  function renderInvite(s) {
+    if (!s || !s.state) return;
+    const prev = invite; invite = s;
+    const pane = INVITE_PANE[s.state] || "end";
+    $("#invite").dataset.pane = pane;
+    const [cls, txt] = INVITE_STATUS[s.state] || ["err", s.state];
+    $("#inviteStatus").innerHTML = `<span class="dot ${cls}"></span><span>${esc(txt)}</span>`;
+    if (s.state !== prev.state && !INVITE_DONE.includes(s.state)) showInvite(true);
+    const u = $("#inviteUrl");
+    if (s.url && u.textContent !== s.url) {
+      u.textContent = s.url;
+      if (!Mo.reduced) { u.classList.remove("reveal"); void u.offsetWidth; u.classList.add("reveal"); }
+    }
+    $("#inviteCode").textContent = s.code || "—";
+    $("#inviteApprovalText").textContent = s.state === "handshake" ? "Şifreli kanal kuruluyor…" : "Karşı tarafın onayı bekleniyor… Ekranında izin penceresi açık.";
+    if (pane === "end") {
+      $("#inviteEndText").textContent = s.error || INVITE_END[s.state] || "Davet kapandı.";
+      $("#inviteHint").hidden = s.state !== "missing";
+      $("#inviteHint").textContent = s.state === "missing" ? `${(s.installHint || "").replace(/^cloudflared bulunamadı\.\s*/i, "")} ${s.installUrl || ""}`.trim() : "";
+    }
+    if (s.state === "connected" && prev.state !== "connected") { toast("Karşı taraf bağlandı. Ekranındaki PIN'i sorun.", "info"); setTimeout(() => $("#invitePass").focus(), 60); }
+    if (s.state === "active" && s.sessionId && prev.state !== "active") openWhenReady(s.sessionId);
+    tickInvite();
+  }
+  // Oturum kaydı session.state ile gelir; gelene dek kısa süre bekle.
+  function openWhenReady(sid, tries = 30) {
+    if (state.sessions.has(sid)) { toast("Davet kabul edildi. Oturum açılıyor.", "success"); showSession(sid); return; }
+    if (tries > 0) setTimeout(() => openWhenReady(sid, tries - 1), 100);
+  }
+  function tickInvite() {
+    if (invite.state !== "waiting" || !invite.expiresAt) return;
+    const ms = new Date(invite.expiresAt).getTime() - Date.now();
+    const s = Math.max(0, ms / 1000 | 0);
+    $("#inviteLeft").textContent = `${String(s / 60 | 0).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  }
+  function createInvite() {
+    $("#inviteCreate").disabled = $("#inviteAgain").disabled = true;
+    call("invite.create").then(renderInvite).catch(() => {})
+      .finally(() => { $("#inviteCreate").disabled = $("#inviteAgain").disabled = false; });
+  }
+  function hideInvite() {
+    if (!INVITE_DONE.includes(invite.state)) return;
+    showInvite(false); $("#inviteOpen").focus();
+  }
+  $("#inviteOpen").addEventListener("click", () => {
+    showInvite(true);
+    if (INVITE_DONE.includes(invite.state) && invite.state !== "idle") renderInvite({ state: "idle" });
+    $("#inviteCreate").focus();
+  });
+  $("#inviteHide").addEventListener("click", hideInvite);
+  $("#inviteHide2").addEventListener("click", hideInvite);
+  $("#inviteCreate").addEventListener("click", createInvite);
+  $("#inviteAgain").addEventListener("click", createInvite);
+  $$("[data-invite-cancel]").forEach((b) => b.addEventListener("click", () => call("invite.cancel").then(renderInvite).catch(() => {})));
+  $("#inviteCopy").addEventListener("click", () => copy(invite.url || "", "Davet adresi"));
+  $("#inviteUrl").addEventListener("click", () => { const r = document.createRange(); r.selectNodeContents($("#inviteUrl")); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); });
+  $("#invitePinForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const pin = $("#invitePass").value.replace(/\s+/g, "").toUpperCase();
+    if (!pin) { toast("Karşı tarafın ekranındaki PIN'i yazın", "warn"); $("#invitePass").focus(); return; }
+    call("invite.setPassword", { password: pin }).then((s) => { $("#invitePass").value = ""; renderInvite(s); }).catch(() => {});
+  });
+  $("#inviteGo").addEventListener("click", () => { if (invite.sessionId && state.sessions.has(invite.sessionId)) showSession(invite.sessionId); });
+
+  // ======================================================================
+  // TME Destek — kontrol EDİLEN taraf (?mode=destek)
+  // ======================================================================
+  let dState = { state: "idle" };
+  const D_PANES = ["connecting", "connected", "waiting-approval", "active"];
+  function renderDestek(s) {
+    if (!s || !s.state) return;
+    const prev = dState; dState = s;
+    const pane = D_PANES.includes(s.state) ? s.state : "idle";
+    $("#destek").dataset.pane = pane;
+    const msg = $("#dMsg");
+    if (pane === "idle") {
+      const text = s.state === "failed" ? (s.error || "Bağlantı kurulamadı.") : s.state === "closed" ? (s.error || "Bağlantı kapandı. Uzaktan erişim sona erdi.") : "";
+      msg.hidden = !text; msg.textContent = text; msg.className = "d-msg" + (s.state === "closed" ? " info" : "");
+      if (prev.state !== s.state) setTimeout(() => $("#dUrl").focus(), 40);
+    } else msg.hidden = true;
+    renderDestekPin();
+    if (pane === "active") renderDestekKv();
+  }
+  function renderDestekPin() { $("#dPin").textContent = (state.host && state.host.password) || "—"; }
+  function renderDestekKv() {
+    const x = ((state.host && state.host.sessions) || [])[0];
+    const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+    $("#dKv").innerHTML = x
+      ? row("Bağlanan", `<b>${esc(x.remoteName || "Destek veren")}</b>`) + row("Adres", `<span class="num">${esc(x.remoteAddress || dState.address || "—")}</span>`)
+        + row("İzinler", esc(permText(x.perms))) + row("Süre", `<span class="num" data-since="${esc(x.since || "")}">${fmtDur(Date.now() - new Date(x.since || Date.now()))}</span>`)
+        + useLines(x).map((t) => row("Kullanımda", `<span class="warn-text">${esc(t)}</span>`)).join("")
+      : row("Durum", "Oturum açılıyor…");
+  }
+  $("#dForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const url = $("#dUrl").value.trim();
+    const msg = $("#dMsg");
+    if (!url) { msg.hidden = false; msg.className = "d-msg"; msg.textContent = "Önce destek veren kişinin gönderdiği adresi yapıştırın."; $("#dUrl").focus(); return; }
+    $("#dConnect").disabled = true;
+    bridge.send("destek.connect", { url }).then(renderDestek)
+      .catch((err) => { msg.hidden = false; msg.className = "d-msg"; msg.textContent = err.message; })
+      .finally(() => { $("#dConnect").disabled = false; });
+  });
+  $$("[data-d-cut]").forEach((b) => b.addEventListener("click", () => call("destek.disconnect").then(renderDestek).catch(() => {})));
+  if (destekMode) {
+    $("#hostBandKick").textContent = "Bağlantıyı kes";
+    $("#inTitle").textContent = "Destek veren kişi bağlanmak istiyor";
+  }
 
   // ======================================================================
   // Keşif ve geçmiş (çipler)
@@ -1376,12 +1559,13 @@
   // Saat: süreler, göstergelerin bayatlaması
   // ======================================================================
   function tick() {
+    tickInvite();
     const hs = (state.host && state.host.sessions) || [];
     if (hs.length) {
       const first = Math.min(...hs.map((x) => new Date(x.since || Date.now()).getTime()));
       $("#hostBandTime").textContent = fmtDur(Date.now() - first);
     }
-    $$("#hostSessions [data-since]").forEach((td) => (td.textContent = fmtDur(Date.now() - new Date(td.dataset.since || Date.now()))));
+    $$("#hostSessions [data-since], #dKv [data-since]").forEach((td) => (td.textContent = fmtDur(Date.now() - new Date(td.dataset.since || Date.now()))));
     const rec = state.sessions.get(state.active);
     if (rec) {
       $("#sBandTime").textContent = fmtDur(Date.now() - rec.openedAt);
@@ -1400,6 +1584,8 @@
   greet(); showKbps();
   bridge.on("host.state", renderHost);
   bridge.on("share.update", renderShare);
+  bridge.on("invite.update", renderInvite);
+  bridge.on("destek.update", renderDestek);
   bridge.on("discovery.update", renderDiscovery);
   bridge.on("toast", (d) => d && toast(d.text, d.kind));
   renderDiscovery([]); renderHistory(); renderSessionNav();
@@ -1410,6 +1596,12 @@
   }
 
   bridge.ready.then(async () => {
+    if (destekMode) {
+      try { renderHost(await bridge.send("host.getState")); } catch {}
+      try { renderDestek(await bridge.send("destek.getState")); } catch {}
+      return;
+    }
+    try { renderInvite(await bridge.send("invite.getState")); } catch {}
     try { renderHost(await bridge.send("host.getState")); } catch {}
     try { renderShare(await bridge.send("share.getState")); } catch {}
     try { renderDiscovery(await bridge.send("discovery.list")); } catch {}

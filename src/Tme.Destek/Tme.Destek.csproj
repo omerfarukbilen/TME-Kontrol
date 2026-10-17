@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    TME Destek: kontrol EDİLEN tarafa verilen sade kabuk. Ayrı kod yok; Tme.App kaynaklarını derler ve
+    TME-Destek.exe adıyla açıldığında Destek modunda çalışır (AppMode.IsDestek). Dağıtım:
+      dotnet publish src/Tme.Destek -c Release -r win-x64 (self-contained, PublishSingleFile) -o dist/TME-Destek
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>TME-Destek</AssemblyName>
+    <RootNamespace>Tme.App</RootNamespace>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationManifest>..\Tme.App\app.manifest</ApplicationManifest>
+    <!-- Tek dosya yayında WebView2Loader.dll gibi yerel kütüphaneler de exe içine. -->
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>tr;en</SatelliteResourceLanguages>
+    <!-- Dağıtıma yalnız exe + wwwroot: başvuruların .xml/.pdb yan dosyaları kopyalanmaz. -->
+    <AllowedReferenceRelatedFileExtensions>none</AllowedReferenceRelatedFileExtensions>
+    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Tme.App\*.cs" Link="%(Filename)%(Extension)" />
+    <Content Include="..\Tme.App\wwwroot\**\*" Link="wwwroot\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Tme.Core\Tme.Core.csproj" />
+  </ItemGroup>
+</Project>

@@ -715,6 +715,52 @@ select.input { padding-right: 8px; }
 @keyframes shake { 0%, 100% { transform: none; } 20% { transform: translateX(-6px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
 @keyframes flash { 0% { color: var(--accent); } 100% { color: inherit; } }
 
+/* ---------- Davet (ters bağlantı, kontrol eden taraf) ---------- */
+.invite-open { display: flex; align-items: baseline; justify-content: center; gap: 6px; flex-wrap: wrap; margin-top: 14px; font-size: 13px; color: var(--text-3); }
+.invite-open[hidden] { display: none; }
+.invite { margin-top: 18px; animation: fadeUp .3s var(--ease-out); }
+.invite[hidden] { display: none; }
+.invite .share-pane { display: none; }
+.invite[data-pane="idle"] [data-pane="idle"], .invite[data-pane="starting"] [data-pane="starting"],
+.invite[data-pane="waiting"] [data-pane="waiting"], .invite[data-pane="connected"] [data-pane="connected"],
+.invite[data-pane="approval"] [data-pane="approval"], .invite[data-pane="active"] [data-pane="active"],
+.invite[data-pane="end"] [data-pane="end"] { display: grid; gap: 12px; justify-items: start; animation: fadeUp .3s var(--ease-out); }
+.invite .share-url { font-size: 16px; }
+.invite-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--text-3); }
+.invite-meta b { color: var(--text); font-weight: 500; letter-spacing: .04em; }
+.invite-pin { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.invite-pin .pass { height: 36px; }
+.invite-pin .pass input { width: 180px; font: 500 16px var(--mono); letter-spacing: .08em; }
+
+/* ---------- TME Destek (?mode=destek) ---------- */
+.mode-destek #app, .mode-destek #shareBand { display: none !important; }
+.destek { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 28px 20px 18px; }
+.destek[hidden] { display: none; }
+.destek-in { flex: 1; width: 100%; max-width: 560px; display: flex; flex-direction: column; justify-content: center; }
+.destek-brand { display: flex; align-items: center; justify-content: center; gap: 7px; margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text-2); letter-spacing: .02em; }
+.destek-brand .ico { width: 16px; height: 16px; color: var(--accent); }
+.d-pane { display: none; }
+.destek[data-pane="idle"] [data-pane="idle"], .destek[data-pane="connecting"] [data-pane="connecting"],
+.destek[data-pane="connected"] [data-pane="connected"], .destek[data-pane="waiting-approval"] [data-pane="waiting-approval"],
+.destek[data-pane="active"] [data-pane="active"] { display: grid; gap: 14px; animation: fadeUp .3s var(--ease-out); }
+.d-pane .greet { margin-bottom: 6px; }
+.d-hint { font-size: 12.5px; color: var(--text-3); }
+.d-lead { margin: 0; text-align: center; color: var(--text-2); font-size: 15px; }
+.d-msg { margin: 0; padding: 10px 14px; border-radius: var(--r-sm); background: var(--err-weak); color: var(--err); font-size: 13.5px; }
+.d-msg.info { background: var(--hover); color: var(--text-2); }
+.d-msg[hidden] { display: none; }
+.d-pin {
+  display: block; justify-self: center; padding: 14px 26px; border: 1px solid var(--accent-line); border-radius: var(--r);
+  background: var(--surface); box-shadow: var(--shadow); font: 600 40px/1.1 var(--mono); letter-spacing: .14em; color: var(--text); user-select: all;
+}
+.d-pane .note { text-align: center; margin-top: 0; }
+.d-actions { display: flex; justify-content: center; gap: 8px; margin-top: 6px; }
+.btn.danger { background: var(--err); border-color: var(--err); color: #fff; }
+.btn.danger:hover { filter: brightness(1.08); }
+.btn.big { height: 44px; padding: 0 22px; font-size: 15px; }
+.destek-safe { display: flex; align-items: flex-start; gap: 8px; max-width: 560px; margin: 18px 0 0; font-size: 12.5px; color: var(--text-2); line-height: 1.5; }
+.destek-safe .ico { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--ok); }
+
 /* ---------- Dar pencere ---------- */
 @media (max-width: 1100px) {
   :root { --side-w: 208px; --drawer-w: 336px; }
