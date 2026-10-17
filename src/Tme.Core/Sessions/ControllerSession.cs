@@ -99,8 +99,12 @@ public sealed class ControllerSession : IAsyncDisposable
 
     public double RttMs => _mux.RttMs;
 
+    private int _disposed;
+
+    /// <summary>Oturumu kapatır (birden çok çağrı güvenli): bye, çevre birimleri (sanal COM uçları dahil), tüneller, kanal.</summary>
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         try
         {
             await _mux.SendControlAsync(new { type = "bye", reason = CloseReasons.User });

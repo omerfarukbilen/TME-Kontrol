@@ -160,12 +160,10 @@
           this._inv({ state: "starting", url: null, code: null, error: null, sessionId: null, expiresAt: null });
           this._later(1800, () => this.invite.state === "starting" && this._inv({ state: "waiting", code: "k7mxq9pa2bcd",
             url: "https://sakin-nehir-ornek-tepe.trycloudflare.com/r/k7mxq9pa2bcd", expiresAt: new Date(Date.now() + 900000).toISOString() }));
+          // PIN yok: karşı taraf bağlanınca el sıkışma davet koduyla başlar, karşıda yalnız onay penceresi açılır.
           this._later(6500, () => this.invite.state === "waiting" && this._inv({ state: "connected", remoteAddress: "176.88.140.23" }));
-          return this._clone(this.invite);
-        case "invite.setPassword":
-          if (!this.invite || !["waiting", "connected"].includes(this.invite.state)) throw new Error("Parola girilecek açık bir davet yok.");
-          this._inv({ state: "waiting-approval", hasPassword: true });
-          this._later(2200, () => {
+          this._later(7300, () => this.invite.state === "connected" && this._inv({ state: "waiting-approval" }));
+          this._later(10500, () => {
             if (this.invite.state !== "waiting-approval") return;
             const sid = "mockinv" + Date.now();
             this._emit("session.state", { sessionId: sid, target: this.invite.url, remoteName: "MUHASEBE-PC", os: "Windows 11 Pro 23H2", state: "connected", via: "invite",
@@ -184,7 +182,7 @@
           const address = String(a.url).trim().replace(/^\w+:\/\//, "").split("/")[0];
           this._ds({ state: "connecting", address, error: null, sessionId: null });
           this._later(900, () => this.destek.state === "connecting" && this._ds({ state: "connected" }));
-          this._later(4200, () => {
+          this._later(1600, () => {
             if (this.destek.state !== "connected") return;
             this._ds({ state: "waiting-approval" });
             const req = this._lastReq = { requestId: "r" + Date.now(), remoteName: address, remoteAddress: address, via: "invite", permissions: { view: true, input: true, tunnel: false, serial: false, ether: false, usb: false } };
@@ -572,7 +570,7 @@
     $("#setDiscovery").checked = !!st.allowLanDiscovery; $("#setRelay").checked = !!st.useRelay;
     if (!$("#defaultPerms").contains(document.activeElement)) renderPermChecks($("#defaultPerms"), "dp", st.defaultPerms);
     renderHostSessions();
-    if (destekMode) { renderDestekPin(); if (dState.state === "active") renderDestekKv(); }
+    if (destekMode && dState.state === "active") renderDestekKv();
   }
   // Karşı tarafın bu bilgisayarda o an kullandığı köprü / cihazlar (gizlenemez).
   function useLines(x) {
@@ -700,10 +698,10 @@
 
   // ======================================================================
   // Davet (ters bağlantı) — kontrol eden taraf. Karşı taraf TME Destek ile bu adrese kendisi bağlanır;
-  // PIN'i burada siz girersiniz, izinleri o onaylar. docs/UI-API.md §Davet.
+  // PIN/parola yok (el sıkışma davet koduyla); izinleri o onaylar. docs/UI-API.md §Davet.
   // ======================================================================
   let invite = { state: "idle" };
-  const INVITE_PANE = { idle: "idle", starting: "starting", waiting: "waiting", connected: "connected", handshake: "approval", "waiting-approval": "approval", active: "active" };
+  const INVITE_PANE = { idle: "idle", starting: "starting", waiting: "waiting", connected: "approval", handshake: "approval", "waiting-approval": "approval", active: "active" };
   const INVITE_STATUS = {
     idle: ["", "Hazır"], starting: ["busy", "Hazırlanıyor"], waiting: ["ok", "Karşı taraf bekleniyor"], connected: ["busy", "Karşı taraf bağlandı"],
     handshake: ["busy", "Şifreli kanal kuruluyor"], "waiting-approval": ["busy", "Onay bekleniyor"], active: ["ok", "Oturum açık"],
@@ -732,13 +730,13 @@
       if (!Mo.reduced) { u.classList.remove("reveal"); void u.offsetWidth; u.classList.add("reveal"); }
     }
     $("#inviteCode").textContent = s.code || "—";
-    $("#inviteApprovalText").textContent = s.state === "handshake" ? "Şifreli kanal kuruluyor…" : "Karşı tarafın onayı bekleniyor… Ekranında izin penceresi açık.";
+    $("#inviteApprovalText").textContent = s.state === "connected" || s.state === "handshake" ? "Karşı taraf bağlandı. Şifreli kanal kuruluyor…" : "Karşı tarafın onayı bekleniyor… Ekranında izin penceresi açık.";
     if (pane === "end") {
       $("#inviteEndText").textContent = s.error || INVITE_END[s.state] || "Davet kapandı.";
       $("#inviteHint").hidden = s.state !== "missing";
       $("#inviteHint").textContent = s.state === "missing" ? `${(s.installHint || "").replace(/^cloudflared bulunamadı\.\s*/i, "")} ${s.installUrl || ""}`.trim() : "";
     }
-    if (s.state === "connected" && prev.state !== "connected") { toast("Karşı taraf bağlandı. Ekranındaki PIN'i sorun.", "info"); setTimeout(() => $("#invitePass").focus(), 60); }
+    if (s.state === "connected" && prev.state !== "connected") toast("Karşı taraf bağlandı. Ekranında izin penceresi açılıyor.", "info");
     if (s.state === "active" && s.sessionId && prev.state !== "active") openWhenReady(s.sessionId);
     tickInvite();
   }
@@ -774,12 +772,6 @@
   $$("[data-invite-cancel]").forEach((b) => b.addEventListener("click", () => call("invite.cancel").then(renderInvite).catch(() => {})));
   $("#inviteCopy").addEventListener("click", () => copy(invite.url || "", "Davet adresi"));
   $("#inviteUrl").addEventListener("click", () => { const r = document.createRange(); r.selectNodeContents($("#inviteUrl")); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); });
-  $("#invitePinForm").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const pin = $("#invitePass").value.replace(/\s+/g, "").toUpperCase();
-    if (!pin) { toast("Karşı tarafın ekranındaki PIN'i yazın", "warn"); $("#invitePass").focus(); return; }
-    call("invite.setPassword", { password: pin }).then((s) => { $("#invitePass").value = ""; renderInvite(s); }).catch(() => {});
-  });
   $("#inviteGo").addEventListener("click", () => { if (invite.sessionId && state.sessions.has(invite.sessionId)) showSession(invite.sessionId); });
 
   // ======================================================================
@@ -798,10 +790,8 @@
       msg.hidden = !text; msg.textContent = text; msg.className = "d-msg" + (s.state === "closed" ? " info" : "");
       if (prev.state !== s.state) setTimeout(() => $("#dUrl").focus(), 40);
     } else msg.hidden = true;
-    renderDestekPin();
     if (pane === "active") renderDestekKv();
   }
-  function renderDestekPin() { $("#dPin").textContent = (state.host && state.host.password) || "—"; }
   function renderDestekKv() {
     const x = ((state.host && state.host.sessions) || [])[0];
     const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;

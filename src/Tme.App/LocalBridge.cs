@@ -238,17 +238,14 @@ public sealed class LocalBridge : IAsyncDisposable
             case "invite.create":
             {
                 var inv = _invite ?? throw new InvalidOperationException("Davet bu uygulamada kullanılamaz.");
-                string? pwd = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("password", out var ip) && ip.ValueKind == JsonValueKind.String ? ip.GetString() : null;
                 _controllers.DisplayName = _config.DisplayName;
                 // cloudflared adresi saniyeler sürebilir: kısa bekle, sonrası invite.update ile gelir.
-                var task = inv.CreateAsync(pwd, _cts.Token);
+                // Parola yok: karşı taraf bağlanınca el sıkışma davet koduyla başlar, karşıda onay penceresi açılır.
+                var task = inv.CreateAsync(_cts.Token);
                 _ = task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
                 if (await Task.WhenAny(task, Task.Delay(ShareStartWait)).ConfigureAwait(false) == task) return await task.ConfigureAwait(false);
                 return inv.GetState();
             }
-            case "invite.setPassword":
-                return await (_invite ?? throw new InvalidOperationException("Davet bu uygulamada kullanılamaz."))
-                    .SetPasswordAsync(args.GetProperty("password").GetString() ?? "").ConfigureAwait(false);
             case "invite.cancel":
                 return await (_invite ?? throw new InvalidOperationException("Davet bu uygulamada kullanılamaz.")).CancelAsync().ConfigureAwait(false);
             case "invite.getState":
@@ -482,7 +479,8 @@ public sealed class LocalBridge : IAsyncDisposable
         return new
         {
             id = _host.HostId,
-            password = _host.TempPassword,
+            // Destek'te parola kullanılmaz (davet kodu + onay); geçici parola arayüze hiç gönderilmez.
+            password = DestekMode ? null : _host.TempPassword,
             listening = _host.Listening,
             port = s.Port,
             relayConnected = _host.RelayConnected,

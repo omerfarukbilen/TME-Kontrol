@@ -142,8 +142,13 @@ public sealed class ControllerPeripherals : IAsyncDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _ctl.ControlReceived -= OnControl;
-        try { await EtherBridge.DisposeAsync().ConfigureAwait(false); } catch { }
-        try { await Devices.DisposeAsync().ConfigureAwait(false); } catch { }
+        // Birlikte: takılan bir Ethernet köprüsü kapanışı sanal COM uçlarının bırakılmasını geciktirmesin.
+        await Task.WhenAll(SafeDispose(Devices), SafeDispose(EtherBridge)).ConfigureAwait(false);
+    }
+
+    private static async Task SafeDispose(IAsyncDisposable d)
+    {
+        try { await d.DisposeAsync().ConfigureAwait(false); } catch { }
     }
 
     private static NicInfo FromDto(EtherState.NicDto n) => new()

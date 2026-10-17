@@ -4,13 +4,14 @@ using Tme.Core.Protocol;
 namespace Tme.Core.Sessions;
 
 /// <summary>TME Destek durumu — UI-API.md DestekState.</summary>
-/// <param name="State">idle | connecting | connected (destek veren parolayı giriyor) | waiting-approval | active | closed | failed</param>
+/// <param name="State">idle | connecting | connected (el sıkışma sürüyor) | waiting-approval | active | closed | failed</param>
 public sealed record DestekState(string State, string? Address, string? Error, string? SessionId);
 
 /// <summary>
 /// Kontrol EDİLEN taraf (TME Destek): kullanıcının yapıştırdığı davet adresine DIŞARI doğru wss bağlantısı kurar
 /// (bu bilgisayarda port açılmaz, cloudflared gerekmez). Akış kurulunca rol yine Host'tur: <see cref="HostService.AcceptOutboundAsync"/>
-/// geçici parola + HER ZAMAN onay + izin seçimi uygular. Bağlantıyı yalnız kullanıcı başlatır (<see cref="ConnectAsync"/>);
+/// HER ZAMAN onay + izin seçimi uygular. PIN/parola yoktur: el sıkışmanın gizli girdisi adresteki davet kodudur
+/// (kodu bilmeyen taraf, ör. çalınmış kodsuz/yanlış kodlu adres, ne bağlanabilir ne el sıkışmayı geçebilir). Bağlantıyı yalnız kullanıcı başlatır (<see cref="ConnectAsync"/>);
 /// otomatik/gizli yeniden bağlanma yoktur.
 /// </summary>
 public sealed class DestekClient : IAsyncDisposable
@@ -43,12 +44,12 @@ public sealed class DestekClient : IAsyncDisposable
     public const string TunnelClosedMessage = "Davet adresi kapalı. Destek veren kişiden yeni bir davet isteyin.";
 
     /// <summary>
-    /// Davet adresine bağlanır. Akış kurulunca "connected" döner (destek veren kişi parolayı girince el sıkışma ve onay
-    /// penceresi gelir); sonrası <see cref="Changed"/> ile bildirilir. Geçersiz adres → FormatException.
+    /// Davet adresine bağlanır. Akış kurulunca "connected" döner; el sıkışma hemen başlar ve onay penceresi gelir,
+    /// sonrası <see cref="Changed"/> ile bildirilir. Geçersiz adres → FormatException.
     /// </summary>
     public async Task<DestekState> ConnectAsync(string link, CancellationToken ct = default)
     {
-        if (!InviteLink.TryParse(link, out var wsUrl, out var host)) throw new FormatException(InviteLink.InvalidMessage);
+        if (!InviteLink.TryParse(link, out var wsUrl, out var host, out var code)) throw new FormatException(InviteLink.InvalidMessage);
         CancellationTokenSource cts;
         int gen;
         lock (_gate)
@@ -74,15 +75,15 @@ public sealed class DestekClient : IAsyncDisposable
             await raw.DisposeAsync().ConfigureAwait(false); // arada kesildi
             return State;
         }
-        _ = RunAsync(gen, raw, host, cts.Token);
+        _ = RunAsync(gen, raw, host, code, cts.Token);
         return State;
     }
 
-    private async Task RunAsync(int gen, Stream raw, string host, CancellationToken ct)
+    private async Task RunAsync(int gen, Stream raw, string host, string code, CancellationToken ct)
     {
         try
         {
-            var session = await _host.AcceptOutboundAsync(raw, host, ct).ConfigureAwait(false);
+            var session = await _host.AcceptOutboundAsync(raw, host, code, ct).ConfigureAwait(false);
             if (!Set(gen, new DestekState("active", host, null, session.SessionId)))
                 _host.Kick(session.SessionId); // arada kesildi
         }
@@ -92,13 +93,12 @@ public sealed class DestekClient : IAsyncDisposable
                 : ex is AuthenticationFailedException af ? DescribeAuth(af.Reason)
                 : "Bağlantı kurulamadı: karşı taraf bağlantıyı kapattı.";
             Set(gen, new DestekState(ct.IsCancellationRequested ? "closed" : "failed", host, msg, null));
-            _host.RegenerateTempPassword(); // her denemeden sonra yeni PIN
         }
     }
 
     private static string DescribeAuth(AuthFailReason r) => r switch
     {
-        AuthFailReason.BadPassword => "Destek veren kişi PIN'i yanlış girdi. Yeni PIN ile tekrar bağlanın.",
+        AuthFailReason.BadPassword => "Davet kodu doğrulanamadı. Destek veren kişiden yeni bir davet isteyin.",
         AuthFailReason.Rejected => "Bağlantıyı reddettiniz.",
         AuthFailReason.Locked => "Çok fazla hatalı deneme; bir süre sonra tekrar deneyin.",
         _ => "Bağlantı kurulamadı.",
@@ -131,7 +131,6 @@ public sealed class DestekClient : IAsyncDisposable
             _state = new DestekState("closed", _state.Address, null, null);
             _cts?.Cancel();
         }
-        _host.RegenerateTempPassword();
         Raise();
     }
 
@@ -149,7 +148,7 @@ public sealed class DestekClient : IAsyncDisposable
             if (changed) _state = new DestekState("closed", _state.Address, null, null);
         }
         if (sid is not null) _host.Kick(sid);
-        if (changed) { _host.RegenerateTempPassword(); Raise(); }
+        if (changed) Raise();
         return State;
     }
 

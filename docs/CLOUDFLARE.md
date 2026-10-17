@@ -86,16 +86,19 @@ kontrol edilen bilgisayara yalnız **TME Destek** verilir (tek klasör, self-con
    genel DNS'te (1.1.1.1 DoH) çözülene dek gösterilmez; yoksa çok erken deneyen bilgisayar "ad yok" yanıtını Windows DNS
    önbelleğinde dakikalarca tutar.
 2. Kontrol eden adresi karşı tarafa kendisi iletir. Karşı taraf TME Destek'te yapıştırıp **Bağlan**'a basar; bağlantıyı
-   dışarı doğru kendisi kurar (`wss://…/r/<kod>`, port açmaz). Ekranında bir PIN görür ve söyler.
-3. Kontrol eden PIN'i girer; karşı tarafta onay penceresi çıkar (ekran, klavye/fare, ağ köprüsü, USB/seri izinleri).
+   dışarı doğru kendisi kurar (`wss://…/r/<kod>`, port açmaz). PIN/parola sorulmaz: el sıkışmanın gizli girdisi davet
+   kodudur (iki taraf da bilir).
+3. Karşı tarafta yalnız onay penceresi çıkar (ekran, klavye/fare, ağ köprüsü, USB/seri izinleri).
    Onaylanınca oturum açılır; karşı tarafta kapatılamaz "Bu bilgisayar uzaktan kontrol ediliyor" bandı ve
    **Bağlantıyı kes** düğmesi durur.
-4. Oturum bitince (iki taraftan biri keserse), davet iptal edilince, PIN yanlışsa, reddedilirse ya da 15 dk içinde
+4. Oturum bitince (iki taraftan biri keserse), davet iptal edilince, el sıkışma başarısızsa, reddedilirse ya da 15 dk içinde
    bağlanılmazsa tünel ve dinleyici kapanır; kod geçersizleşir. Kod tek kullanımlıktır; yanlış kodlu istek 404 alır,
    20 yanlış denemede davet iptal edilir.
 
-Roller taşıma yönünden bağımsızdır: bağlantıyı Destek çevirse de el sıkışmada Destek **Host**'tur (PIN + onay + izin
-onda), kontrol eden **Controller**'dır. Destek kendi başına (otomatik/gizli) bağlanmaz. Ayrıntı: docs/UI-API.md §8.
+Roller taşıma yönünden bağımsızdır: bağlantıyı Destek çevirse de el sıkışmada Destek **Host**'tur (onay + izin
+onda), kontrol eden **Controller**'dır. Destek kendi başına (otomatik/gizli) bağlanmaz. Doğrudan IP / relay / LAN ve
+"bağlantı bağlantısı" yollarında parola zorunluluğu aynen sürer. Not: kod adresin yolunda olduğundan tünel sağlayıcısı
+onu görebilir; bu yolda korumayı onay penceresi + tek kullanımlık/süreli kod sağlar. Ayrıntı: docs/UI-API.md §8.
 
 Dağıtım: `dotnet publish src/Tme.Destek -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist/TME-Destek`
 → `dist/TME-Destek/` (`TME-Destek.exe` + `wwwroot/`) ve `dist/TME-Destek.zip`. WebView2 çalışma zamanı Windows 11'de

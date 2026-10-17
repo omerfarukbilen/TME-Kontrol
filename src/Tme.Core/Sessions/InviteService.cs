@@ -15,14 +15,16 @@ public sealed record InviteState(
     string? Error,
     string? SessionId,         // active: açılan controller oturumu
     string? RemoteAddress,     // bağlanan tarafın adresi (CF-Connecting-IP)
-    bool HasPassword,          // parola girildi mi (değer asla dönmez)
     string? InstallHint,
     string? InstallUrl);
 
 /// <summary>
 /// Davet (ters bağlantı, kontrol EDEN taraf): yalnız 127.0.0.1'de bir WS rendezvous dinleyicisi + cloudflared hızlı tüneli
 /// açar ve https://…/r/&lt;kod&gt; adresi üretir. Kontrol edilen taraf (TME Destek) bu adrese DIŞARI doğru bağlanır;
-/// gelen akışta bu taraf yine Controller el sıkışmasını başlatır (parola + karşı tarafın onayı + izinler aynen).
+/// gelen akışta bu taraf yine Controller el sıkışmasını başlatır (karşı tarafın onayı + izinler aynen).
+/// Ayrı PIN/parola sorulmaz: el sıkışmanın (PBKDF2 → HKDF) gizli girdisi davet kodudur. Kodu yalnız iki taraf bilir
+/// (bu taraf üretir, karşı taraf adresin /r/&lt;kod&gt; kısmından alır); ~60 bit, tek kullanımlık ve süreli olduğundan
+/// ek parola güvenliği artırmıyordu. Doğrudan IP / relay / LAN yollarında parola zorunluluğu değişmez.
 /// Kod tek kullanımlıktır (ilk geçerli bağlantı tüketir), <see cref="Ttl"/> sonunda geçersizleşir; yanlış kodlu istek 404 alır,
 /// çok fazla yanlış denemede davet iptal edilir. Oturum bitince (ya da iptal/başarısızlıkta) tünel ve dinleyici kapanır.
 /// Aynı anda tek davet vardır.
@@ -64,9 +66,9 @@ public sealed class InviteService : IAsyncDisposable
         public required string Code { get; init; }
         public readonly CancellationTokenSource Cts = new();
         public string State = "starting";
-        public string? PublicUrl, Error, SessionId, Remote, Password;
+        public string? PublicUrl, Error, SessionId, Remote;
         public DateTimeOffset? ExpiresAt;
-        public Stream? Pending;    // kabul edilmiş, parola bekleyen akış
+        public Stream? Pending;    // kabul edilmiş, el sıkışması başlamamış akış
         public int Claimed;        // 0/1: kod tüketildi
         public int Bad;            // yanlış kodlu istek sayısı
         public bool Closed;
@@ -83,14 +85,14 @@ public sealed class InviteService : IAsyncDisposable
 
     private static InviteState Snapshot(Invite? i)
     {
-        if (i is null) return new InviteState("idle", null, null, null, null, null, null, false, null, null);
+        if (i is null) return new InviteState("idle", null, null, null, null, null, null, null, null);
         bool hasUrl = i.PublicUrl is not null && i.State is not ("starting" or "missing");
         bool live = !i.Closed;
         return new InviteState(i.State,
             hasUrl && live ? InviteLink.Build(i.PublicUrl!, i.Code) : null,
             hasUrl && live ? i.Code : null,
             live ? i.ExpiresAt : null,
-            i.Error, i.SessionId, i.Remote, i.Password is not null,
+            i.Error, i.SessionId, i.Remote,
             i.State == "missing" ? i.Missing?.InstallHint ?? CloudflaredLocator.InstallHint : null,
             i.State == "missing" ? i.Missing?.InstallUrl ?? CloudflaredLocator.InstallUrl : null);
     }
@@ -99,8 +101,7 @@ public sealed class InviteService : IAsyncDisposable
     /// Yeni davet: varsa öncekini kapatır, dinleyici + cloudflared açar, adres hazır olunca "waiting" döner.
     /// cloudflared yoksa "missing" (uygulama aracı kendisi indirmez).
     /// </summary>
-    /// <param name="password">İsteğe bağlı: karşı tarafın söylediği parola şimdiden girilebilir; yoksa bağlandıktan sonra <see cref="SetPasswordAsync"/>.</param>
-    public async Task<InviteState> CreateAsync(string? password = null, CancellationToken ct = default)
+    public async Task<InviteState> CreateAsync(CancellationToken ct = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         Invite? old;
@@ -112,7 +113,6 @@ public sealed class InviteService : IAsyncDisposable
             Listener = new WsHostListener(),
             Cf = _cloudflaredFactory(),
             Code = InviteLink.NewCode(),
-            Password = string.IsNullOrEmpty(password) ? null : password,
         };
         inv.Listener.AcceptPath = p => CheckPath(inv, p);
         inv.Listener.ConnectionAccepted = (s, remote) => OnConnected(inv, s, remote);
@@ -164,25 +164,6 @@ public sealed class InviteService : IAsyncDisposable
         return GetState();
     }
 
-    /// <summary>Karşı tarafın söylediği parolayı verir; bağlantı gelmişse el sıkışma hemen başlar.</summary>
-    public Task<InviteState> SetPasswordAsync(string password)
-    {
-        if (string.IsNullOrEmpty(password)) throw new InvalidOperationException("Parola gerekli.");
-        Invite? inv;
-        bool start;
-        lock (_gate)
-        {
-            inv = _cur;
-            if (inv is null || inv.Closed || inv.State is not ("waiting" or "connected"))
-                throw new InvalidOperationException("Parola girilecek açık bir davet yok.");
-            inv.Password = password;
-            start = inv.State == "connected";
-        }
-        if (start) _ = HandshakeAsync(inv);
-        else Raise(inv);
-        return Task.FromResult(GetState());
-    }
-
     /// <summary>Daveti iptal eder: tünel + dinleyici kapanır, kod geçersizleşir; açık oturum varsa o da kapanır.</summary>
     public async Task<InviteState> CancelAsync()
     {
@@ -210,7 +191,6 @@ public sealed class InviteService : IAsyncDisposable
 
     private async Task OnConnected(Invite inv, Stream raw, string remote)
     {
-        bool startNow;
         lock (_gate)
         {
             // Tek kullanımlık: yol süzgecini aynı anda geçen ikinci bağlantı burada düşer.
@@ -218,27 +198,26 @@ public sealed class InviteService : IAsyncDisposable
             inv.Remote = remote;
             inv.Pending = raw;
             inv.State = "connected";
-            startNow = inv.Password is not null;
         }
         Raise(inv);
-        if (startNow) await HandshakeAsync(inv).ConfigureAwait(false);
+        await HandshakeAsync(inv).ConfigureAwait(false); // PIN beklenmez: karşı tarafta onay penceresi açılır
     }
 
     private async Task HandshakeAsync(Invite inv)
     {
         Stream? raw;
-        string? pwd;
         lock (_gate)
         {
-            raw = inv.Pending; pwd = inv.Password;
-            if (inv.Closed || raw is null || pwd is null) return;
+            raw = inv.Pending;
+            if (inv.Closed || raw is null) return;
             inv.Pending = null;
             inv.State = "handshake";
         }
         Raise(inv);
         try
         {
-            string sid = await _controllers.AttachAsync(raw, pwd, InviteLink.Build(inv.PublicUrl!, inv.Code), "invite", inv.Cts.Token,
+            // El sıkışmanın gizli girdisi davet kodu (karşı taraf HostService.AcceptOutboundAsync'a aynı kodu verir).
+            string sid = await _controllers.AttachAsync(raw, inv.Code, InviteLink.Build(inv.PublicUrl!, inv.Code), "invite", inv.Cts.Token,
                 p =>
                 {
                     if (p != HandshakeProgress.WaitingApproval) return;
@@ -248,7 +227,6 @@ public sealed class InviteService : IAsyncDisposable
             bool gone;
             lock (_gate)
             {
-                inv.Password = null; // bellekte gereğinden uzun tutma
                 inv.SessionId = sid;
                 gone = inv.Closed;
                 if (!gone) { inv.State = "active"; inv.ExpiresAt = null; }
@@ -259,7 +237,6 @@ public sealed class InviteService : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            lock (_gate) inv.Password = null;
             await CloseAsync(inv, "failed", ex is OperationCanceledException ? "Bağlantı iptal edildi." : ex.Message).ConfigureAwait(false);
         }
     }
@@ -306,7 +283,6 @@ public sealed class InviteService : IAsyncDisposable
             inv.State = finalState;
             inv.Error = error;
             pending = inv.Pending; inv.Pending = null;
-            inv.Password = null;
             sid = finalState == "closed" ? null : inv.SessionId;
         }
         try { inv.Cts.Cancel(); } catch { }

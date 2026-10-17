@@ -297,14 +297,19 @@ public sealed class HostService : IAsyncDisposable
 
     /// <summary>
     /// Ters bağlantı (TME Destek): akışı bu bilgisayar kendisi DIŞARI doğru açtı (davet adresine), ama rol yine Host'tur:
-    /// karşı taraf Controller el sıkışmasını başlatır, burada geçici parola + kullanıcı onayı + izin seçimi aynen işler.
-    /// Onay ayardan bağımsız HER ZAMAN sorulur; kalıcı parola kabul edilmez (yalnız geçici parola).
-    /// Başarılıysa açılan oturumu döner; ret/yanlış parola/iptal durumunda istisna atar (akış kapatılmış olur).
+    /// karşı taraf Controller el sıkışmasını başlatır, burada kullanıcı onayı + izin seçimi aynen işler.
+    /// El sıkışmanın gizli girdisi davet kodudur (<paramref name="inviteCode"/>; iki taraf da bilir): ayrı PIN sorulmaz,
+    /// geçici/kalıcı parola bu yolda kabul edilmez. Onay ayardan bağımsız HER ZAMAN sorulur.
+    /// Başarılıysa açılan oturumu döner; ret/kod uyuşmazlığı/iptal durumunda istisna atar (akış kapatılmış olur).
     /// </summary>
-    public Task<HostSession> AcceptOutboundAsync(Stream raw, string remote, CancellationToken ct)
-        => RunHostAsync(raw, remote, "invite", forceConsent: true, ct);
+    public Task<HostSession> AcceptOutboundAsync(Stream raw, string remote, string inviteCode, CancellationToken ct)
+    {
+        if (!InviteLink.IsValidCode(inviteCode)) throw new ArgumentException("Geçersiz davet kodu.", nameof(inviteCode));
+        return RunHostAsync(raw, remote, "invite", forceConsent: true, ct, inviteCode);
+    }
 
-    private async Task<HostSession> RunHostAsync(Stream raw, string remote, string via, bool forceConsent, CancellationToken extra)
+    private async Task<HostSession> RunHostAsync(Stream raw, string remote, string via, bool forceConsent, CancellationToken extra,
+        string? inviteCode = null)
     {
         Perms chosen = Settings.DefaultPerms;
         var opts = new HostAuthOptions
@@ -313,7 +318,7 @@ public sealed class HostService : IAsyncDisposable
             Salt = Crypto.RandomBytes(Wire.SaltSize),
             Iterations = Wire.DefaultPbkdf2Iterations,
             Throttle = _throttle,
-            GetCredentials = forceConsent ? () => new[] { new HostCredential(TempPassword, false) } : Credentials,
+            GetCredentials = inviteCode is not null ? () => new[] { new HostCredential(inviteCode, false) } : Credentials,
             Authorize = async (ctx, ct) =>
             {
                 if (!forceConsent && (ctx.UsedPermanentPassword || !Settings.RequireConsent))

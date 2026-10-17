@@ -219,19 +219,7 @@
                   <button class="btn primary" id="inviteCopy" type="button"><svg class="ico"><use href="#i-copy"/></svg>Kopyala</button>
                   <button class="btn quiet-danger" data-invite-cancel type="button">İptal</button>
                 </div>
-                <p class="note">Karşı taraf TME Destek'i açar, bu adresi yapıştırıp “Bağlan”a basar. Bağlanınca ekranında bir PIN görür; onu size söyler.</p>
-              </div>
-              <div class="share-pane" data-pane="connected">
-                <p class="share-lead"><b>Karşı taraf bağlandı.</b> Ekranında görünen PIN'i sorun ve buraya yazın.</p>
-                <form class="invite-pin" id="invitePinForm" autocomplete="off" novalidate>
-                  <span class="pass">
-                    <svg class="ico"><use href="#i-lock"/></svg>
-                    <label class="sr" for="invitePass">Karşı tarafın PIN'i</label>
-                    <input id="invitePass" type="text" spellcheck="false" placeholder="PIN" maxlength="64" />
-                  </span>
-                  <button class="btn primary" type="submit">Bağlan</button>
-                  <button class="text-btn" data-invite-cancel type="button">İptal</button>
-                </form>
+                <p class="note">Karşı taraf TME Destek'i açar, bu adresi yapıştırıp “Bağlan”a basar. Ekranında izin penceresi açılır; onaylayınca oturum başlar.</p>
               </div>
               <div class="share-pane" data-pane="approval">
                 <div class="share-wait" aria-hidden="true"><span></span></div>
@@ -252,7 +240,7 @@
                   <button class="btn" id="inviteHide2" type="button">Kapat</button>
                 </div>
               </div>
-              <p class="share-safe"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg><span>Davet tek kullanımlıktır ve 15 dakikada geçersiz olur. Bağlantıyı karşı taraf kendisi başlatır, PIN'i siz girersiniz, izinleri o onaylar.</span></p>
+              <p class="share-safe"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg><span>Davet tek kullanımlıktır ve 15 dakikada geçersiz olur. Bağlantıyı karşı taraf kendisi başlatır ve izinleri o onaylar; onay olmadan oturum açılmaz.</span></p>
             </div>
           </section>
 
@@ -619,9 +607,8 @@
 
     <div class="d-pane" data-pane="connected">
       <h1 class="greet">Bağlandı</h1>
-      <p class="d-lead">Destek veren kişiye bu PIN'i söyleyin:</p>
-      <output class="d-pin num" id="dPin">—</output>
-      <p class="note">PIN'i yalnız şu an konuştuğunuz destek veren kişiye söyleyin. Girdiğinde ekranınızda izin penceresi açılır; siz izin vermeden ekranınız görünmez.</p>
+      <div class="share-wait" aria-hidden="true"><span></span></div>
+      <p class="note">Güvenli kanal kuruluyor. Birazdan izin penceresi açılır; siz izin vermeden ekranınız görünmez.</p>
       <div class="d-actions"><button class="btn quiet-danger" data-d-cut type="button">Bağlantıyı kes</button></div>
     </div>
 

@@ -32,9 +32,12 @@ public static class InviteLink
     /// Yapıştırılan adresi WebSocket adresine çevirir. https→wss; http/ws yalnız loopback için (yerel deneme).
     /// Yol tam olarak /r/&lt;kod&gt; olmalı; sorgu/parça kabul edilmez.
     /// </summary>
-    public static bool TryParse(string? input, out string wsUrl, out string host)
+    public static bool TryParse(string? input, out string wsUrl, out string host) => TryParse(input, out wsUrl, out host, out _);
+
+    /// <param name="code">Adresteki davet kodu: ters bağlantıda el sıkışmanın gizli girdisi (HostService.AcceptOutboundAsync).</param>
+    public static bool TryParse(string? input, out string wsUrl, out string host, out string code)
     {
-        wsUrl = ""; host = "";
+        wsUrl = ""; host = ""; code = "";
         var t = (input ?? "").Trim();
         if (t.Length == 0 || t.Length > 512) return false;
         if (!t.Contains("://")) t = "https://" + t;
@@ -54,11 +57,12 @@ public static class InviteLink
 
         string path = uri.AbsolutePath.TrimEnd('/');
         if (!path.StartsWith(PathPrefix, StringComparison.Ordinal)) return false;
-        string code = path[PathPrefix.Length..];
-        if (!IsValidCode(code)) return false;
+        string c = path[PathPrefix.Length..];
+        if (!IsValidCode(c)) return false;
 
-        wsUrl = $"{scheme}://{uri.Authority}{PathPrefix}{code}";
+        wsUrl = $"{scheme}://{uri.Authority}{PathPrefix}{c}";
         host = uri.Host;
+        code = c;
         return true;
     }
 }

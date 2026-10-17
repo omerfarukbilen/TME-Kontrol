@@ -316,32 +316,39 @@ type ShareState = {
 
 Kontrol EDEN taraf davet oluşturur; kontrol EDİLEN tarafa yalnız **TME Destek** (tek klasör, kurulum yok, cloudflared
 yok) verilir. Edilen taraf adresi yapıştırıp "Bağlan"a basar ve bağlantıyı **dışarı doğru** kendisi kurar (port açmaz).
-Taşıma yönü rolleri değiştirmez: el sıkışmada edilen taraf yine **Host** (geçici parola/PIN + onay + izin seçimi onda),
-kontrol eden **Controller** (el sıkışmayı o başlatır). Kod: `Sessions/InviteService.cs`, `Sessions/DestekClient.cs`,
+Taşıma yönü rolleri değiştirmez: el sıkışmada edilen taraf yine **Host** (onay + izin seçimi onda), kontrol eden
+**Controller** (el sıkışmayı o başlatır). **Ayrı PIN/parola sorulmaz:** el sıkışmanın gizli girdisi (PBKDF2 → HKDF)
+davet kodudur; kodu yalnız iki taraf bilir (kontrol eden üretir, edilen adresin `/r/<kod>` kısmından alır). Doğrudan IP,
+relay ve LAN yollarında parola zorunluluğu değişmez. Kod: `Sessions/InviteService.cs`, `Sessions/DestekClient.cs`,
 `Sessions/InviteLink.cs`, `Sessions/InviteDns.cs`.
 
 Akış:
 1. `invite.create` → yalnız `127.0.0.1`'de WS rendezvous dinleyicisi + cloudflared hızlı tüneli. Adres
    `https://<ad>.trycloudflare.com/r/<kod>`; ad genel DNS'te (DoH, 1.1.1.1) çözülene dek (en çok 25 sn) `starting` kalır.
-2. Edilen taraf TME Destek'te adresi yapıştırır → `wss://…/r/<kod>`. Kod doğruysa bağlantı kabul edilir (`connected`),
-   Destek ekranında PIN (geçici parola) görünür; edilen kişi PIN'i kontrol edene söyler.
-3. Kontrol eden PIN'i girer (`invite.setPassword`; `invite.create {password}` ile önceden de verilebilir) → el sıkışma
-   (`handshake`) → edilen tarafta onay penceresi (`host.incoming.via = "invite"`; onay ayardan bağımsız HER ZAMAN sorulur,
-   kalıcı parola kabul edilmez) → `waiting-approval` → onaylanırsa `active` (`sessionId` = controller oturumu).
+2. Edilen taraf TME Destek'te adresi yapıştırır → `wss://…/r/<kod>`. Kod doğruysa bağlantı kabul edilir (`connected`)
+   ve el sıkışma hemen, davet koduyla başlar (`handshake`).
+3. Edilen tarafta yalnız onay penceresi açılır (`host.incoming.via = "invite"`; onay ayardan bağımsız HER ZAMAN sorulur;
+   geçici/kalıcı parola bu yolda kabul edilmez) → `waiting-approval` → onaylanırsa `active` (`sessionId` = controller
+   oturumu) ve edilen tarafta kaldırılamaz "uzaktan kontrol ediliyor" bandı. Reddedilirse oturum açılmaz (`failed`).
 4. Oturum bitince (her iki taraftan) ya da iptal/hata/süre dolumunda tünel + dinleyici kapanır, kod geçersizleşir.
 
 Kurallar:
 - Kod 12 karakter (`abcdefghjkmnpqrstuvwxyz23456789`, ≈60 bit), **tek kullanımlık** (ilk geçerli bağlantı tüketir;
   aynı adrese ikinci bağlantı 404) ve **süreli** (15 dk; bağlanılmadan dolarsa `expired`).
 - Yanlış kodlu WS isteği yükseltilmeden 404 alır; 20 yanlış denemede davet `failed` ("Çok fazla hatalı deneme").
-- Yanlış PIN / ret / karşı tarafın vazgeçmesi → `failed`, tünel kapanır; yeni davet gerekir. Edilen tarafta her
-  denemeden sonra yeni PIN üretilir. Kaba kuvvet sınırlaması (AuthThrottle) host tarafında aynen işler.
-- Aynı anda tek davet; `invite.create` öncekini kapatır. Parola değeri hiçbir yanıtta/olayda dönmez (`hasPassword`).
+- Ret / el sıkışmada kod uyuşmazlığı / karşı tarafın vazgeçmesi → `failed`, tünel kapanır; yeni davet gerekir.
+  Kaba kuvvet sınırlaması (AuthThrottle) host tarafında aynen işler.
+- Güvenlik gerekçesi: kod yaklaşık 60 bit, tek kullanımlık, 15 dakika geçerli ve 20 yanlış denemede iptal; ayrı PIN bunun
+  üstüne anlamlı güvenlik eklemiyordu. Kodsuz/yanlış kodlu (çalınmış) adres yükseltme aşamasında 404 alır; kod tüketildikten
+  ya da süre dolduktan sonra aynı adres işe yaramaz. Edilen tarafın onayı ve kapatılamaz göstergesi her durumda zorunludur.
+  Not: kod adresin yolundadır; tünel sağlayıcısı (Cloudflare kenarı) onu görebilir. Önceki bant dışı PIN'in sağladığı
+  tünel sağlayıcısına karşı koruma bu yolda yoktur (onay penceresi korunur).
+- Aynı anda tek davet; `invite.create` öncekini kapatır.
+- `invite.setPassword` **kaldırıldı** (PIN adımı yok); `invite.create` argüman almaz (`password` verilirse yok sayılır).
 
 | cmd | args | result |
 |---|---|---|
-| `invite.create` | `{password?}` | `InviteState` — en çok ~1,5 sn bekler (genelde `starting`), sonrası `invite.update`. `missing` hemen döner |
-| `invite.setPassword` | `{password}` | `InviteState` — karşı tarafın PIN'i; bağlantı gelmişse el sıkışma hemen başlar. `waiting`/`connected` dışında hata |
+| `invite.create` | — | `InviteState` — en çok ~1,5 sn bekler (genelde `starting`), sonrası `invite.update`. `missing` hemen döner |
 | `invite.cancel` | — | `InviteState` (`cancelled`) — tünel + dinleyici kapanır; açık davet oturumu da kapanır |
 | `invite.getState` | — | `InviteState` |
 
@@ -359,7 +366,6 @@ type InviteState = {
   error: string | null;        // failed/expired: Türkçe açıklama
   sessionId: string | null;    // active: client.* komutlarında kullanılacak oturum
   remoteAddress: string | null;// bağlanan tarafın IP'si (CF-Connecting-IP)
-  hasPassword: boolean;        // PIN girildi mi (değer asla dönmez)
   installHint: string | null;  // missing
   installUrl: string | null;   // missing
 };
@@ -371,8 +377,9 @@ type InviteState = {
 okumaz/yazmaz; dinleyici, relay ve yerel ağ keşfi **kapalı**; onay zorunlu; kalıcı parola yok; varsayılan izinler yalnız
 ekran + klavye/fare (köprü, USB/seri, tünel onay penceresinde açıkça işaretlenirse). Köprü yalnız şu komutları kabul eder,
 diğerleri hata döner: `app.info` (`mode:"destek"`), `host.getState`, `host.respond`, `host.kick`, `destek.connect`,
-`destek.disconnect`, `destek.getState`. Arayüz: büyük adres kutusu + Bağlan → PIN → onay penceresi → kapatılamaz
-"Bu bilgisayar uzaktan kontrol ediliyor" bandı (düğmesi "Bağlantıyı kes") + büyük "Bağlantıyı kes".
+`destek.disconnect`, `destek.getState`. Arayüz: büyük adres kutusu + Bağlan → onay penceresi (PIN yok) → kapatılamaz
+"Bu bilgisayar uzaktan kontrol ediliyor" bandı (düğmesi "Bağlantıyı kes") + büyük "Bağlantıyı kes". Destek modunda
+`HostState.password` her zaman `null` döner (geçici parola gösterilmez/kullanılmaz).
 
 | cmd | args | result |
 |---|---|---|
@@ -388,7 +395,7 @@ diğerleri hata döner: `app.info` (`mode:"destek"`), `host.getState`, `host.res
 type DestekState = {
   state: "idle" | "connecting" | "connected" | "waiting-approval" | "active" | "closed" | "failed";
   address: string | null;      // davet adresinin ana bilgisayar adı
-  error: string | null;        // failed: "Davet geçersiz…", "Davet adresine ulaşılamadı…", "PIN'i yanlış girdi…", "Bağlantıyı reddettiniz."
+  error: string | null;        // failed: "Davet geçersiz…", "Davet adresine ulaşılamadı…", "Davet kodu doğrulanamadı…", "Bağlantıyı reddettiniz."
   sessionId: string | null;    // active: host oturumu
 };
 ```
@@ -399,5 +406,6 @@ type DestekState = {
 - WebView2 çalışma zamanı yoksa açılışta Türkçe yönlendirme gösterilir; uygulama kendisi kurulum yapmaz.
 - Dağıtım: `dotnet publish src/Tme.Destek -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist/TME-Destek`
   → `TME-Destek.exe` + `wwwroot/` (zip: `dist/TME-Destek.zip`).
-- Mock modu: `index.html?mode=destek` (token'sız) sahte akış: geçerli biçimli `…/r/<12 karakter>` adresi → PIN → ~4 sn
-  sonra onay penceresi. Kontrol tarafında "Davet oluştur" → ~2 sn adres → ~6 sn sonra "Karşı taraf bağlandı".
+- Mock modu: `index.html?mode=destek` (token'sız) sahte akış: geçerli biçimli `…/r/<12 karakter>` adresi → ~1 sn
+  "Bağlandı" → ~2,5 sn sonra onay penceresi. Kontrol tarafında "Davet oluştur" → ~2 sn adres → ~6,5 sn "Karşı taraf
+  bağlandı" → onay bekleniyor → ~10 sn oturum açık.

@@ -8,7 +8,7 @@ namespace Tme.Core.Tests.Sessions;
 
 /// <summary>
 /// Davet (ters bağlantı): kontrol eden taraf InviteService ile yerel WS rendezvous + (sahte) cloudflared açar;
-/// kontrol edilen taraf DestekClient ile DIŞARI doğru bağlanır, rolü yine Host'tur (PIN + onay + izin).
+/// kontrol edilen taraf DestekClient ile DIŞARI doğru bağlanır, rolü yine Host'tur (onay + izin; PIN yok, el sıkışma davet koduyla).
 /// Gerçek cloudflared/internet yok: Destek doğrudan 127.0.0.1 dinleyicisine bağlanır (davet yolu /r/&lt;kod&gt; aynen).
 /// </summary>
 [Collection("Ekran")] // kabul edilen oturum ekran yakalamayı başlatır
@@ -98,7 +98,7 @@ public class InviteFlowTests
     }
 
     [Fact]
-    public async Task Full_Reverse_Flow_Pin_Then_Approval_Opens_Session_And_Close_Tears_Down_Tunnel()
+    public async Task Passwordless_Flow_Approval_Opens_Session_And_Close_Tears_Down_Tunnel()
     {
         await using var rig = await Rig.StartAsync();
         var st = await rig.Invite.CreateAsync();
@@ -107,21 +107,16 @@ public class InviteFlowTests
         IncomingRequest? req = null;
         rig.Host.IncomingRequestRaised += r => req = r;
 
-        // Edilen taraf dışarı bağlanır; kontrol eden PIN'i girene dek bekler (onay penceresi henüz yok).
+        // Edilen taraf dışarı bağlanır; PIN sorulmadan el sıkışma başlar ve karşıda yalnız onay penceresi açılır.
         var d = await rig.Destek.ConnectAsync(local);
         Assert.Equal("connected", d.State);
-        await WaitUntil(() => rig.Invite.GetState().State == "connected");
-        Assert.Null(req);
-
-        // Kod tek kullanımlık: aynı adrese ikinci bağlantı reddedilir.
-        await Assert.ThrowsAsync<IOException>(() => WsConnector.ConnectAsync($"ws://127.0.0.1:{port}/r/{st.Code}"));
-
-        // PIN (edilen tarafın geçici parolası) girilir → el sıkışma → edilen tarafta onay isteği.
-        await rig.Invite.SetPasswordAsync(rig.Host.TempPassword);
         await WaitUntil(() => req is not null);
         Assert.Equal("invite", req!.Via);
         await WaitUntil(() => rig.Invite.GetState().State == "waiting-approval" && rig.Destek.State.State == "waiting-approval");
-        Assert.Empty(rig.Controllers.Sessions);
+        Assert.Empty(rig.Controllers.Sessions); // onaysız oturum yok
+
+        // Kod tek kullanımlık: aynı adrese ikinci bağlantı reddedilir.
+        await Assert.ThrowsAsync<IOException>(() => WsConnector.ConnectAsync($"ws://127.0.0.1:{port}/r/{st.Code}"));
 
         Assert.True(rig.Host.RespondToRequest(req.RequestId, true, Perms.Default));
         await WaitUntil(() => rig.Invite.GetState().State == "active" && rig.Destek.State.State == "active");
@@ -129,7 +124,6 @@ public class InviteFlowTests
         Assert.NotNull(rig.Controllers.Get(sid));
         Assert.Equal("invite", rig.Controllers.Get(sid)!.Via);
         Assert.Single(rig.Host.Sessions);
-        Assert.False(rig.Invite.GetState().HasPassword); // parola oturumdan sonra bellekte tutulmaz
 
         // Oturum kapanınca tünel + dinleyici kapanır, kod geçersizdir.
         Assert.True(rig.Launcher.Started.TryPeek(out var proc));
@@ -139,19 +133,22 @@ public class InviteFlowTests
         Assert.Null(rig.Invite.ListenerPort);
         Assert.False(await CanConnect(port));
         await WaitUntil(() => rig.Host.Sessions.Count == 0 && rig.Destek.State.State == "closed");
+
+        // Kod ikinci kez kullanılamaz.
+        var again = await rig.Destek.ConnectAsync(local);
+        Assert.Equal("failed", again.State);
+        Assert.Empty(rig.Host.Sessions);
     }
 
     [Fact]
     public async Task Rejected_By_Controlled_Side_Opens_No_Session_And_Closes_Tunnel()
     {
         await using var rig = await Rig.StartAsync();
-        var st = await rig.Invite.CreateAsync(password: null);
+        var st = await rig.Invite.CreateAsync();
         int port = rig.Invite.ListenerPort!.Value;
         IncomingRequest? req = null;
         rig.Host.IncomingRequestRaised += r => req = r;
 
-        // Parola davet oluşturulurken de verilebilir: bağlantı gelir gelmez el sıkışma başlar.
-        await rig.Invite.SetPasswordAsync(rig.Host.TempPassword);
         await rig.Destek.ConnectAsync($"http://127.0.0.1:{port}/r/{st.Code}");
         await WaitUntil(() => req is not null);
         rig.Host.RespondToRequest(req!.RequestId, false, Perms.Default);
@@ -164,27 +161,59 @@ public class InviteFlowTests
         Assert.True(rig.Launcher.Started.TryPeek(out var proc) && proc.Killed);
         await WaitUntil(() => rig.Destek.State.State == "failed");
         Assert.Contains("reddettiniz", rig.Destek.State.Error);
+
+        // Reddedilen davetin kodu yeniden denenemez.
+        var again = await rig.Destek.ConnectAsync($"http://127.0.0.1:{port}/r/{st.Code}");
+        Assert.Equal("failed", again.State);
+        Assert.Empty(rig.Host.Sessions);
     }
 
     [Fact]
-    public async Task Wrong_Pin_Fails_Without_Approval_Prompt()
+    public async Task Handshake_Requires_The_Invite_Code_Not_Any_Password()
+    {
+        // Yol süzgecini geçmiş bir akışta bile el sıkışma davet koduna bağlıdır: başka kod, geçici ya da kalıcı parola
+        // ile karşı taraf onay penceresine hiç ulaşamaz.
+        var s = DestekSettings();
+        s.PermanentPassword = "KALICI123";
+        await using var host = new HostService(s);
+        bool prompted = false;
+        host.IncomingRequestRaised += _ => prompted = true;
+        string code = InviteLink.NewCode();
+        foreach (var secret in new[] { OtherCode(code), host.TempPassword, "KALICI123" })
+        {
+            var (server, client) = await TcpPairAsync();
+            var accept = host.AcceptOutboundAsync(server, "127.0.0.1", code, default);
+            var connect = SecureChannel.ConnectAsClientAsync(client, secret, null, default);
+            await Assert.ThrowsAnyAsync<Exception>(() => accept);
+            await Assert.ThrowsAnyAsync<Exception>(() => connect);
+            client.Dispose();
+        }
+        Assert.False(prompted);
+        Assert.Empty(host.Sessions);
+        Assert.Throws<ArgumentException>(() => { _ = host.AcceptOutboundAsync(Stream.Null, "x", "", default); });
+    }
+
+    [Fact]
+    public async Task Stolen_Address_Without_Code_Or_With_Wrong_Code_Cannot_Connect()
     {
         await using var rig = await Rig.StartAsync();
         var st = await rig.Invite.CreateAsync();
+        int port = rig.Invite.ListenerPort!.Value;
         bool prompted = false;
         rig.Host.IncomingRequestRaised += _ => prompted = true;
-        string oldPin = rig.Host.TempPassword;
 
-        await rig.Destek.ConnectAsync($"http://127.0.0.1:{rig.Invite.ListenerPort}/r/{st.Code}");
-        await WaitUntil(() => rig.Invite.GetState().State == "connected");
-        await rig.Invite.SetPasswordAsync("YANLIS99");
+        // Kodsuz /r/ adresi davet adresi sayılmaz (hiç bağlanılmaz); doğrudan denense 404.
+        await Assert.ThrowsAsync<FormatException>(() => rig.Destek.ConnectAsync($"http://127.0.0.1:{port}/r/"));
+        await Assert.ThrowsAsync<IOException>(() => WsConnector.ConnectAsync($"ws://127.0.0.1:{port}/r/"));
+        await Assert.ThrowsAsync<IOException>(() => WsConnector.ConnectAsync($"ws://127.0.0.1:{port}/r/{st.Code}x"));
+        // Yanlış kod: Türkçe "geçersiz davet".
+        var d = await rig.Destek.ConnectAsync($"http://127.0.0.1:{port}/r/{OtherCode(st.Code!)}");
+        Assert.Equal("failed", d.State);
+        Assert.Equal(DestekClient.InvalidCodeMessage, d.Error);
 
-        await WaitUntil(() => rig.Invite.GetState().State == "failed");
-        Assert.Contains("Parola", rig.Invite.GetState().Error);
         Assert.False(prompted);
         Assert.Empty(rig.Host.Sessions);
-        await WaitUntil(() => rig.Destek.State.State == "failed");
-        Assert.NotEqual(oldPin, rig.Host.TempPassword); // her denemeden sonra yeni PIN
+        Assert.Equal("waiting", rig.Invite.GetState().State); // gerçek davet hâlâ geçerli
     }
 
     [Fact]
@@ -200,6 +229,11 @@ public class InviteFlowTests
         Assert.Null(rig.Invite.ListenerPort);
         Assert.False(await CanConnect(port));
         Assert.True(rig.Launcher.Started.TryPeek(out var proc) && proc.Killed);
+
+        // Süresi dolan kodla bağlanılamaz.
+        var d = await rig.Destek.ConnectAsync($"http://127.0.0.1:{port}/r/{st.Code}");
+        Assert.Equal("failed", d.State);
+        Assert.Empty(rig.Host.Sessions);
     }
 
     [Fact]
@@ -220,12 +254,11 @@ public class InviteFlowTests
     public async Task Destek_Disconnect_During_Approval_Cancels_Prompt()
     {
         await using var rig = await Rig.StartAsync();
-        var st = await rig.Invite.CreateAsync(password: null);
+        var st = await rig.Invite.CreateAsync();
         string? cancelled = null;
         IncomingRequest? req = null;
         rig.Host.IncomingRequestRaised += r => req = r;
         rig.Host.IncomingRequestCancelled += (id, _) => cancelled = id;
-        await rig.Invite.SetPasswordAsync(rig.Host.TempPassword);
         await rig.Destek.ConnectAsync($"http://127.0.0.1:{rig.Invite.ListenerPort}/r/{st.Code}");
         await WaitUntil(() => req is not null);
 
@@ -267,25 +300,19 @@ public class InviteFlowTests
     {
         var s = DestekSettings();
         s.RequireConsent = false;           // ayar kapalı olsa bile ters bağlantıda onay sorulur
-        s.PermanentPassword = "KALICI123";   // kalıcı parola ters bağlantıda kabul edilmez
+        s.PermanentPassword = "KALICI123";   // kalıcı parola ters bağlantıda kabul edilmez (bkz. Handshake_Requires_The_Invite_Code)
         await using var rig = await Rig.StartAsync(hostSettings: s);
         Assert.False(rig.Host.Listening);
-        var st = await rig.Invite.CreateAsync();
 
-        await rig.Invite.SetPasswordAsync("KALICI123");
-        await rig.Destek.ConnectAsync($"http://127.0.0.1:{rig.Invite.ListenerPort}/r/{st.Code}");
-        await WaitUntil(() => rig.Invite.GetState().State == "failed");
-        Assert.Empty(rig.Host.Sessions);
-
-        // Geçici parola ile: onay sorulur.
         IncomingRequest? req = null;
         rig.Host.IncomingRequestRaised += r => req = r;
-        var st2 = await rig.Invite.CreateAsync();
-        await rig.Invite.SetPasswordAsync(rig.Host.TempPassword);
-        await rig.Destek.ConnectAsync($"http://127.0.0.1:{rig.Invite.ListenerPort}/r/{st2.Code}");
+        var st = await rig.Invite.CreateAsync();
+        await rig.Destek.ConnectAsync($"http://127.0.0.1:{rig.Invite.ListenerPort}/r/{st.Code}");
         await WaitUntil(() => req is not null);
+        Assert.Empty(rig.Host.Sessions); // onay gelmeden oturum yok
         rig.Host.RespondToRequest(req!.RequestId, false, Perms.Default);
         await WaitUntil(() => rig.Invite.GetState().State == "failed");
+        Assert.Empty(rig.Host.Sessions);
     }
 
     // ---- Köprü (UI-API) ----
@@ -336,6 +363,18 @@ public class InviteFlowTests
     };
 
     private static string OtherCode(string code) => (code[0] == 'a' ? "b" : "a") + code[1..];
+
+    private static async Task<(Stream Server, Stream Client)> TcpPairAsync()
+    {
+        var listener = new TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var client = new TcpClient();
+        var connect = client.ConnectAsync(System.Net.IPAddress.Loopback, ((System.Net.IPEndPoint)listener.LocalEndpoint).Port);
+        var server = await listener.AcceptTcpClientAsync();
+        await connect;
+        listener.Stop();
+        return (new RemoteEndpointStream(server.GetStream(), "127.0.0.1"), client.GetStream());
+    }
 
     private static async Task<bool> CanConnect(int port)
     {

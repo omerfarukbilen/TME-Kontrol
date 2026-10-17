@@ -202,9 +202,14 @@ public sealed class ControllerManager : IAsyncDisposable
         session.Closed += reason =>
         {
             entry.State = "closed";
-            // DisconnectAsync önce kaldırıp kendi olayını yayar; ikinci kez bildirme.
+            // DisconnectAsync önce kaldırıp kendi olayını yayar (ve oturumu kendisi kapatır); ikinci kez bildirme.
             if (_sessions.TryRemove(session.SessionId, out _))
+            {
+                // Karşı taraf kapattı / bağlantı koptu: oturumu yine de kapat ki çevre birimleri (sanal COM uçları,
+                // USB, Ethernet köprüsü, tüneller) bırakılsın. Alım döngüsünü bekletmemek için arka planda.
+                _ = Task.Run(async () => { try { await session.DisposeAsync().ConfigureAwait(false); } catch { } });
                 SessionClosed?.Invoke(session.SessionId, reason);
+            }
         };
         session.Start(DisplayName, ControllerSession.DefaultCodecs);
 
@@ -309,7 +314,12 @@ public sealed class ControllerManager : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var e in _sessions.Values) await e.Session.DisposeAsync().ConfigureAwait(false);
+        // Uygulama kapanışı sınırlı süre bekler: oturumlar sırayla değil birlikte kapanır (sanal COM uçları vb. bırakılır).
+        var all = _sessions.Values.ToList();
         _sessions.Clear();
+        await Task.WhenAll(all.Select(async e =>
+        {
+            try { await e.Session.DisposeAsync().ConfigureAwait(false); } catch { }
+        })).ConfigureAwait(false);
     }
 }

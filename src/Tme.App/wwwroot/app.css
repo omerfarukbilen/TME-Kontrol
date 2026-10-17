@@ -728,9 +728,6 @@ select.input { padding-right: 8px; }
 .invite .share-url { font-size: 16px; }
 .invite-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--text-3); }
 .invite-meta b { color: var(--text); font-weight: 500; letter-spacing: .04em; }
-.invite-pin { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.invite-pin .pass { height: 36px; }
-.invite-pin .pass input { width: 180px; font: 500 16px var(--mono); letter-spacing: .08em; }
 
 /* ---------- TME Destek (?mode=destek) ---------- */
 .mode-destek #app, .mode-destek #shareBand { display: none !important; }
@@ -749,10 +746,6 @@ select.input { padding-right: 8px; }
 .d-msg { margin: 0; padding: 10px 14px; border-radius: var(--r-sm); background: var(--err-weak); color: var(--err); font-size: 13.5px; }
 .d-msg.info { background: var(--hover); color: var(--text-2); }
 .d-msg[hidden] { display: none; }
-.d-pin {
-  display: block; justify-self: center; padding: 14px 26px; border: 1px solid var(--accent-line); border-radius: var(--r);
-  background: var(--surface); box-shadow: var(--shadow); font: 600 40px/1.1 var(--mono); letter-spacing: .14em; color: var(--text); user-select: all;
-}
 .d-pane .note { text-align: center; margin-top: 0; }
 .d-actions { display: flex; justify-content: center; gap: 8px; margin-top: 6px; }
 .btn.danger { background: var(--err); border-color: var(--err); color: #fff; }

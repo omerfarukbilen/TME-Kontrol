@@ -64,11 +64,17 @@ public sealed class SerialBridgeClient : IAsyncDisposable
 
     private int _disposed;
 
+    /// <summary>Kapanışta köprünün kendiliğinden bitmesi için azami bekleme; dolarsa yerel uç yine de kapatılır.</summary>
+    public static readonly TimeSpan StopWait = TimeSpan.FromSeconds(2);
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _cts.Cancel();
-        try { await _run.ConfigureAwait(false); } catch { }
+        // Köprü bir G/Ç'de takılı kalsa bile yerel uç (sanal COM tutamacı) kapanmalı: aksi hâlde uç bir sonraki
+        // açılışta "Erişim engellendi" verir. Uç kapanınca takılı okuma/yazma da biter.
+        try { await _run.WaitAsync(StopWait).ConfigureAwait(false); } catch { }
         try { await _local.DisposeAsync().ConfigureAwait(false); } catch { }
+        try { await _run.WaitAsync(StopWait).ConfigureAwait(false); } catch { }
     }
 }

@@ -229,8 +229,12 @@ public sealed class Com0comEndpoint : ISerialEndpoint
             $"DSR={(lines.HasFlag(SerialLines.Dsr) ? 1 : 0)} ({(a && b ? "ok" : "BAŞARISIZ")})");
     }
 
+    private int _disposed;
+
+    /// <summary>Uç tutamacını kapatır (birden çok çağrı güvenli). Bekleyen okuma/yazma iptal olur; uç yeniden açılabilir.</summary>
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         try { await _fs.DisposeAsync().ConfigureAwait(false); } catch { }
         _handle.Dispose();
         SerialTrace.Current?.Event(_tag, "close");
