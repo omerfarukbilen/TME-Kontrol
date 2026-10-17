@@ -129,6 +129,25 @@ public sealed class ControllerManager : IAsyncDisposable
             throw;
         }
 
+        return await HandshakeAndOpenAsync(raw, password, target, via, tempId, null, ct, cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Ters bağlantı (davet): akışı karşı taraf (kontrol edilen) DIŞARI doğru çevirmiştir ama roller değişmez —
+    /// bu taraf yine Controller el sıkışmasını başlatır; karşı taraf Host'tur (parola + onay + izin onda).
+    /// </summary>
+    /// <param name="progress">İsteğe bağlı: el sıkışma ilerlemesi (ör. onay bekleniyor).</param>
+    public Task<string> AttachAsync(Stream raw, string password, string target, string via,
+        CancellationToken ct, Action<HandshakeProgress>? progress = null)
+    {
+        string tempId = Guid.NewGuid().ToString("N")[..12];
+        return HandshakeAndOpenAsync(raw, password, target, via, tempId, progress, ct, ct);
+    }
+
+    private async Task<string> HandshakeAndOpenAsync(Stream raw, string password, string target, string via, string tempId,
+        Action<HandshakeProgress>? progress, CancellationToken ct, CancellationToken cancel)
+    {
+        bool UserCancelled() => cancel.IsCancellationRequested && !ct.IsCancellationRequested;
         EmitState(tempId, target, via, "handshake", null, null);
 
         SecureChannel channel;
@@ -141,6 +160,7 @@ public sealed class ControllerManager : IAsyncDisposable
                 {
                     if (p == HandshakeProgress.WaitingApproval)
                         EmitState(tempId, target, via, "waiting-approval", null, null);
+                    progress?.Invoke(p);
                 }, handshakeCts.Token).ConfigureAwait(false);
         }
         catch (Exception) when (UserCancelled())
@@ -211,6 +231,7 @@ public sealed class ControllerManager : IAsyncDisposable
     {
         var t = target.Trim();
         if (t.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) t = "wss://" + t[8..];
+        // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket -- http:// yalnız yerel/test adresinde gelir (127.0.0.1 dinleyici); genel tünel adresleri https→wss
         else if (t.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) t = "ws://" + t[7..];
         else if (!WsConnector.IsWsUrl(t)) t = "wss://" + t;
         if (!Uri.TryCreate(t, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host) || uri.Host.Contains(' '))

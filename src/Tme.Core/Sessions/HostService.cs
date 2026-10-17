@@ -291,6 +291,21 @@ public sealed class HostService : IAsyncDisposable
 
     private async Task HandleRaw(Stream raw, string remote, string via)
     {
+        try { await RunHostAsync(raw, remote, via, forceConsent: false, CancellationToken.None).ConfigureAwait(false); }
+        catch (Exception) { }
+    }
+
+    /// <summary>
+    /// Ters bağlantı (TME Destek): akışı bu bilgisayar kendisi DIŞARI doğru açtı (davet adresine), ama rol yine Host'tur:
+    /// karşı taraf Controller el sıkışmasını başlatır, burada geçici parola + kullanıcı onayı + izin seçimi aynen işler.
+    /// Onay ayardan bağımsız HER ZAMAN sorulur; kalıcı parola kabul edilmez (yalnız geçici parola).
+    /// Başarılıysa açılan oturumu döner; ret/yanlış parola/iptal durumunda istisna atar (akış kapatılmış olur).
+    /// </summary>
+    public Task<HostSession> AcceptOutboundAsync(Stream raw, string remote, CancellationToken ct)
+        => RunHostAsync(raw, remote, "invite", forceConsent: true, ct);
+
+    private async Task<HostSession> RunHostAsync(Stream raw, string remote, string via, bool forceConsent, CancellationToken extra)
+    {
         Perms chosen = Settings.DefaultPerms;
         var opts = new HostAuthOptions
         {
@@ -298,10 +313,10 @@ public sealed class HostService : IAsyncDisposable
             Salt = Crypto.RandomBytes(Wire.SaltSize),
             Iterations = Wire.DefaultPbkdf2Iterations,
             Throttle = _throttle,
-            GetCredentials = Credentials,
+            GetCredentials = forceConsent ? () => new[] { new HostCredential(TempPassword, false) } : Credentials,
             Authorize = async (ctx, ct) =>
             {
-                if (ctx.UsedPermanentPassword || !Settings.RequireConsent)
+                if (!forceConsent && (ctx.UsedPermanentPassword || !Settings.RequireConsent))
                 {
                     chosen = Settings.DefaultPerms;
                     return AuthDecision.Accept;
@@ -333,15 +348,15 @@ public sealed class HostService : IAsyncDisposable
         };
 
         SecureChannel channel;
-        try { channel = await SecureChannel.AcceptAsServerAsync(raw, opts, _cts.Token).ConfigureAwait(false); }
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, extra);
+        try { channel = await SecureChannel.AcceptAsServerAsync(raw, opts, linked.Token).ConfigureAwait(false); }
         catch (Exception)
         {
             // El sıkışma başarısız (parola/ret/kilit/karşı taraf vazgeçti): ham akışı kapat.
             try { await raw.DisposeAsync().ConfigureAwait(false); } catch { }
-            return;
+            throw;
         }
 
-        try
         {
             var session = new HostSession(channel, chosen, remote);
             session.Closed += (s, reason) =>
@@ -357,8 +372,8 @@ public sealed class HostService : IAsyncDisposable
             session.Start();
             SessionStarted?.Invoke(session);
             StateChanged?.Invoke();
+            return session;
         }
-        catch (Exception) { }
     }
 
     /// <summary>UI onay yanıtı.</summary>

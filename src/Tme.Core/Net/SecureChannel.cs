@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using Tme.Core.Protocol;
@@ -250,6 +251,29 @@ public sealed class SecureChannel : IAsyncDisposable
 
     public static void ReturnBuffer(byte[] buffer) => ArrayPool<byte>.Shared.Return(buffer);
 
+    /// <summary>
+    /// Yazma yönünü kapatır (TCP FIN): karşı taraf bekleyen tüm kayıtları okuyup EOF görür. Yazılmakta olan
+    /// kayıt yarım kalmasın diye yazma kilidi alınır. Alttaki akış TCP soketi değilse (ör. WebSocket) false.
+    /// </summary>
+    internal async ValueTask<bool> ShutdownSendAsync(TimeSpan timeout)
+    {
+        var s = _raw;
+        while (true)
+        {
+            if (s is RemoteEndpointStream r) s = r.Inner;
+            else if (s is PeerProbeStream p) s = p.Inner;
+            else break;
+        }
+        if (s is not NetworkStream ns) return false;
+        try
+        {
+            if (!await _writeLock.WaitAsync(timeout).ConfigureAwait(false)) return false;
+            try { ns.Socket.Shutdown(SocketShutdown.Send); return true; }
+            finally { _writeLock.Release(); }
+        }
+        catch (Exception e) when (e is ObjectDisposedException or SocketException) { return false; }
+    }
+
     private sealed record ServerHelloData(byte[] ServerPub, byte[] ServerNonce, byte[] Salt, int Iterations, string HostId);
     private sealed record ClientHelloData(byte[] ClientPub, byte[] ClientNonce);
 
@@ -373,6 +397,7 @@ public sealed class SecureChannel : IAsyncDisposable
 internal sealed class PeerProbeStream : Stream
 {
     private readonly Stream _inner;
+    internal Stream Inner => _inner;
     private readonly byte[] _one = new byte[1];
     private readonly CancellationTokenSource _gone = new();
     private Task<int>? _probe;
@@ -427,6 +452,7 @@ internal sealed class PeerProbeStream : Stream
 public sealed class RemoteEndpointStream(Stream inner, string remoteEndPoint) : Stream
 {
     public string RemoteEndPoint { get; } = remoteEndPoint;
+    internal Stream Inner => inner;
     public override bool CanRead => inner.CanRead;
     public override bool CanSeek => false;
     public override bool CanWrite => inner.CanWrite;

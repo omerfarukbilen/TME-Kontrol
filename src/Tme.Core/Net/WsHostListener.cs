@@ -20,6 +20,12 @@ public sealed class WsHostListener : IAsyncDisposable
     /// <summary>Yeni bağlantı: (ham akış, istemci adresi). Sorumlu akışı tüketir/kapatır.</summary>
     public Func<Stream, string, Task>? ConnectionAccepted { get; set; }
 
+    /// <summary>
+    /// İsteğe bağlı yol süzgeci: WebSocket yükseltmesinden ÖNCE istek yolu (ör. "/r/&lt;kod&gt;") ile çağrılır;
+    /// false → 404 ve bağlantı kabul edilmez. null → her yol kabul (bağlantı bağlantısı davranışı).
+    /// </summary>
+    public Func<string, bool>? AcceptPath { get; set; }
+
     public bool IsListening => _http is not null;
     public int Port { get; private set; }
 
@@ -84,6 +90,13 @@ public sealed class WsHostListener : IAsyncDisposable
             }
             var handler = ConnectionAccepted;
             if (handler is null) { ctx.Response.StatusCode = 503; ctx.Response.Close(); return; }
+            var filter = AcceptPath;
+            if (filter is not null && !filter(ctx.Request.Url?.AbsolutePath ?? ""))
+            {
+                ctx.Response.StatusCode = 404;
+                ctx.Response.Close();
+                return;
+            }
 
             string remote = ResolveClientAddress(ctx.Request.RemoteEndPoint, name => ctx.Request.Headers[name]);
             var wsCtx = await ctx.AcceptWebSocketAsync(null, KeepAlive).ConfigureAwait(false);

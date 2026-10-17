@@ -54,6 +54,9 @@ public class MuxTests
                 {
                     if (el.GetProperty("type").GetString() == "bye") bye.TrySetResult(el.GetProperty("reason").GetString()!);
                 };
+                // ControllerSession bye nedenini Closed anında okur: bye, kapanıştan (EOF) önce gelmiş olmalı.
+                var closedAfterBye = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                controller.Closed += _ => closedAfterBye.TrySetResult(bye.Task.IsCompleted);
                 using var stop = new CancellationTokenSource();
                 var frame = new byte[16 * 1024];
                 var flood = Task.Run(async () =>
@@ -80,6 +83,7 @@ public class MuxTests
 
                 Assert.True(flushed, $"tur {round}: kuyruk boşalmadı");
                 Assert.Equal("kicked", await bye.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+                Assert.True(await closedAfterBye.Task.WaitAsync(TimeSpan.FromSeconds(5)), $"tur {round}: kapanış bye'dan önce");
             }
         }
     }

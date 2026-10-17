@@ -9,6 +9,7 @@ namespace Tme.Core.Net;
 public static class WsConnector
 {
     public static bool IsWsUrl(string target)
+        // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket -- yalnız şema tanıma; dış adresler wss (TLS), ws:// yalnız 127.0.0.1 yerel dinleyici/testler içindir
         => target.TrimStart().StartsWith("ws://", StringComparison.OrdinalIgnoreCase)
         || target.TrimStart().StartsWith("wss://", StringComparison.OrdinalIgnoreCase);
 

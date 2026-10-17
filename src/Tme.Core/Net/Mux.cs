@@ -34,6 +34,11 @@ public sealed class Mux : IStreamMux, IControlChannel, IAsyncDisposable
     private long _lastRecvTicks = Stopwatch.GetTimestamp();
     private double _rttMs;
 
+    private Task _sendLoop = Task.CompletedTask;
+    // Düzenli kapanış: gönderim durur, alınanlar dağıtılmadan atılır (DisposeAsync).
+    private volatile bool _closing;
+    private int _disposed;
+
     public event Action<MsgType, ReadOnlyMemory<byte>>? MessageReceived;
     public event Action<JsonElement>? ControlReceived;
     public event Action<Exception?>? Closed;
@@ -41,6 +46,12 @@ public sealed class Mux : IStreamMux, IControlChannel, IAsyncDisposable
 
     /// <summary>Oturum kapanışında bye için <see cref="FlushAsync"/> azami beklemesi.</summary>
     public static readonly TimeSpan CloseFlushTimeout = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Kapanışta karşı tarafın EOF'unu bekleme süresi. Okunmamış veri varken soketi kapatmak RST gönderir ve
+    /// karşı taraf henüz okumadığı kayıtları (bye dahil) kaybeder; bu yüzden önce FIN, sonra boşaltma.
+    /// </summary>
+    public static readonly TimeSpan CloseLingerTimeout = TimeSpan.FromSeconds(1);
 
     public Task Completion => _completion.Task;
     public double RttMs => _rttMs;
@@ -55,7 +66,7 @@ public sealed class Mux : IStreamMux, IControlChannel, IAsyncDisposable
 
     public void Start()
     {
-        _ = Task.Run(SendLoop);
+        _sendLoop = Task.Run(SendLoop);
         _ = Task.Run(ReceiveLoop);
         _ = Task.Run(PingLoop);
     }
@@ -119,6 +130,7 @@ public sealed class Mux : IStreamMux, IControlChannel, IAsyncDisposable
             while (!_cts.IsCancellationRequested)
             {
                 await _sendSignal.WaitAsync(_cts.Token).ConfigureAwait(false);
+                if (_closing) return;
                 // Sinyal başına bir mesaj gönder; önceliğe göre seç.
                 SendItem item;
                 if (_sendQueues[(int)Priority.High].TryDequeue(out item)) { }
@@ -147,11 +159,18 @@ public sealed class Mux : IStreamMux, IControlChannel, IAsyncDisposable
             {
                 var (buf, len) = await _channel.ReadRecordAsync(_cts.Token).ConfigureAwait(false);
                 _lastRecvTicks = Stopwatch.GetTimestamp();
-                try { Dispatch(buf.AsMemory(0, len)); }
+                try { if (!_closing) Dispatch(buf.AsMemory(0, len)); }
                 finally { SecureChannel.ReturnBuffer(buf); }
             }
         }
         catch (OperationCanceledException) { Fail(null); }
+        catch (Exception) when (_closing) { Fail(null); } // kapanışta boşaltma bitti (EOF/hata)
+        catch (EndOfStreamException ex)
+        {
+            Fail(ex);
+            // Karşı taraf yazmayı bitirdi: biz de FIN gönderelim ki onun kapanış beklemesi hemen bitsin.
+            _ = _channel.ShutdownSendAsync(CloseLingerTimeout).AsTask();
+        }
         catch (Exception ex) { Fail(ex); }
     }
 
@@ -322,10 +341,27 @@ public sealed class Mux : IStreamMux, IControlChannel, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        if (!_cts.IsCancellationRequested) await LingerAsync().ConfigureAwait(false);
         if (!_cts.IsCancellationRequested) _cts.Cancel();
         _completion.TrySetResult();
         await _channel.DisposeAsync().ConfigureAwait(false);
         _cts.Dispose();
         _sendSignal.Dispose();
+    }
+
+    /// <summary>
+    /// Düzenli kapanış: gönderim döngüsü (yazdığı kaydı bitirip) durur, yazma yönü kapanır (FIN), karşı taraf
+    /// EOF verene dek gelenler okunup atılır. Böylece soket okunmamış veriyle kapanmaz (RST yok) ve karşı
+    /// taraf kendisine yazılmış her kaydı, bye dahil, okuyabilir. Süre dolarsa ya da FIN desteklenmezse sert kapanış.
+    /// </summary>
+    private async Task LingerAsync()
+    {
+        _closing = true;
+        try { _sendSignal.Release(); } catch (ObjectDisposedException) { return; }
+        var deadline = Task.Delay(CloseLingerTimeout);
+        if (await Task.WhenAny(_sendLoop, deadline).ConfigureAwait(false) != _sendLoop) return;
+        if (!await _channel.ShutdownSendAsync(CloseLingerTimeout).ConfigureAwait(false)) return;
+        await Task.WhenAny(_completion.Task, deadline).ConfigureAwait(false);
     }
 }
